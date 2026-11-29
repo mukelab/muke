@@ -104,7 +104,7 @@ function renderGallery(append = false) {
   masonryResize.observe(grid);
  }
  const start = grid.children.length;
- grid.insertAdjacentHTML('beforeend', list.slice(start, wstate.shown).map((w, i) => wallCardHTML(w, i)).join(''));
+ grid.insertAdjacentHTML('beforeend', list.slice(start, wstate.shown).map((w, i) => wallCardHTML(w, start + i)).join(''));
  layoutMasonry();
  results.querySelector('.gallery-more')?.remove();
  results.insertAdjacentHTML('beforeend', list.length > wstate.shown ? '<div class="gallery-more" id="gallery-more">下滑自动加载</div>' : `<div class="gallery-more">已展示全部 ${list.length} 张</div>`);

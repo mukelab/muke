@@ -444,7 +444,7 @@ pub async fn schedules(app: &App) -> Result<Vec<tasks::Schedule>> {
                 key: format!("plugin:{}", plugin.id()),
                 task: tasks::Task::PluginSync {
                     plugin: plugin.id().into(),
-                    params: json!({"all":false}),
+                    params: json!({"all":false,"scheduled":true}),
                 },
                 interval: plugin.interval(&config),
             })

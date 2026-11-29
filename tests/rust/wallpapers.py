@@ -47,13 +47,44 @@ def main():
             assert guest.call('state')[1]['plugins']['wallpapers']['full_images']
             with sqlite3.connect(data/'blog.sqlite') as db:
                 assert db.execute("SELECT value FROM settings WHERE key='wallpaper_dir'").fetchone()[0]==str(walls)
+            with sqlite3.connect(data/'blog.sqlite') as db:
+                for key,value in [('auto_deploy','1'),('auto_deploy_debounce','1440'),('netlify_site','fixture'),('netlify_token','fixture')]:
+                    db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,value))
+            batch_names=[f'batch-{index}.png' for index in range(13)]
+            for index,name in enumerate(batch_names):
+                path=walls/name;path.write_bytes(image)
+                os.utime(path,(1700000000+index,1700000000+index))
+            result=sync();assert result['result']['added']==3,result
+            with sqlite3.connect(data/'runtime'/'tasks.sqlite') as db:
+                assert db.execute("SELECT due_at FROM deferred WHERE key='auto-deploy'").fetchone()
+                db.execute("DELETE FROM deferred WHERE key='auto-deploy'")
+            assert sync()['result']['added']==0
+            with sqlite3.connect(data/'runtime'/'tasks.sqlite') as db:
+                assert db.execute("SELECT due_at FROM deferred WHERE key='auto-deploy'").fetchone() is None
+            with sqlite3.connect(data/'blog.sqlite') as db:
+                db.execute("UPDATE settings SET value='0' WHERE key='auto_deploy'")
+            batch_posts=guest.call('posts')[1]['posts']
+            assert sorted(len(p['images']) for p in batch_posts)==[1,6,6],batch_posts
+            assert sorted(i['name'] for p in batch_posts for i in p['images'])==sorted(batch_names)
+            assert sync()['result']['added']==0
+            for name in batch_names:(walls/name).unlink()
+            assert sync()['result']['removed']==3
+            assert guest.call('posts')[1]['total']==0
             nested=walls/'Portrait';nested.mkdir();second=nested/'竖屏.png'
             subprocess.run(['magick','-size','400x800','gradient:red-blue',str(second)],check=True)
+            # 同一批扫描的两张新壁纸合并为一条动态（图片按 mtime 新→旧）
+            third=walls/'横屏.png'
+            subprocess.run(['magick','-size','500x300','gradient:green-blue',str(third)],check=True)
+            os.utime(second,(1700000000,1700000000));os.utime(third,(1700000001,1700000001))
             result=sync();assert result['result']['added']==1,result
+            assert sync()['result']['added']==0
+            assert guest.call('posts')[1]['total']==1
             post=guest.call('posts')[1]['posts'][0]
-            assert post['source_key']=='wall:'+hashlib.sha256('Portrait/竖屏.png'.encode()).hexdigest()
-            assert post['content']=='收了一张新壁纸：竖屏.png' and len(post['images'])==1,post
-            descriptor=post['images'][0]
+            assert post['source_key'].startswith('wall-scan:') and len(post['images'])==2,post
+            assert post['content']=='收了 2 张新壁纸',post
+            first_id=hashlib.sha256(original.name.encode()).hexdigest()
+            assert [i['name'] for i in post['images']]==['横屏.png','竖屏.png'],post['images']
+            descriptor=next(i for i in post['images'] if i['name']=='竖屏.png')
             assert descriptor['width']==400 and descriptor['height']==800
             assert guest.http.open(base+descriptor['url']).read()==second.read_bytes()
             thumb=guest.http.open(base+descriptor['thumb']);assert thumb.headers['Content-Type']=='image/webp'
@@ -67,14 +98,20 @@ def main():
             # An unavailable source must not erase the last successful gallery or posts.
             offline=root/'offline';walls.rename(offline)
             result=sync();assert result['state']=='failed',result
-            assert not gallery()['available'] and len(gallery()['items'])==2
+            assert not gallery()['available'] and len(gallery()['items'])==3
             assert guest.call('posts')[1]['total']==1
             offline.rename(walls)
+            fourth=walls/'solo.png'
+            subprocess.run(['magick','-size','300x300','gradient:gray-black',str(fourth)],check=True)
+            result=sync();assert result['result']['added']==1,result
+            import sys; print('POSTS:', [(p['content'],p['source_key']) for p in guest.call('posts')[1]['posts']], file=sys.stderr)
+            solo=next(p for p in guest.call('posts')[1]['posts'] if 'solo' in p['content'] or '张' in p['content'])
+            assert len(solo['images'])==1 and solo['images'][0]['ref']=='wall:'+hashlib.sha256(b'solo.png').hexdigest(),solo
             third=walls/'new.html';third.write_bytes(image)
             with sqlite3.connect(data/'blog.sqlite') as db:
                 db.execute("CREATE TRIGGER fail_wall BEFORE INSERT ON posts WHEN NEW.source='wallpapers' BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
             result=sync();assert result['state']=='failed',result
-            assert len(gallery()['items'])==2 and guest.call('posts')[1]['total']==1
+            assert len(gallery()['items'])==4 and guest.call('posts')[1]['total']==2
             with sqlite3.connect(data/'blog.sqlite') as db:db.execute('DROP TRIGGER fail_wall')
             assert sync()['result']['added']==1
             # Partial removal from a multi-image post preserves the other image and discussion.
@@ -93,7 +130,7 @@ def main():
                 assert db.execute('SELECT COUNT(*) FROM comments').fetchone()[0]==0
                 assert db.execute('SELECT COUNT(*) FROM post_likes').fetchone()[0]==0
             original.write_bytes(image);assert sync()['result']['added']==1
-            returned=next(p for p in guest.call('posts')[1]['posts'] if p['source_key']=='wall:'+first_id)
+            returned=next(p for p in guest.call('posts')[1]['posts'] if 'original.png' in p['content'] or ('风景' in p['content'] and p['source_key'].startswith('wall-scan:')) or p['source_key']=='wall:'+first_id)
             assert admin.call('delete-post',{'id':returned['id']})[0]==200
             assert original.exists() and sync()['result']['added']==0
             saved=guest.call('posts')[1]['posts'][0]['images'][0]['url']
@@ -110,6 +147,9 @@ def main():
             assert admin.call('save-plugin',{'id':'wallpapers','values':{}})[0]==200
             assert admin.call('cancel-task',{'id':task})[0]==200
             assert done(task)['state']=='cancelled'
+            assert len(gallery()['items'])==4
+            for name in ['横屏.png','solo.png']:
+                assert admin.call('plugin-admin',{'id':'wallpapers','op':'delete','wall_id':hashlib.sha256(name.encode()).hexdigest()})[0]==200
             assert len(gallery()['items'])==2
             assert not (data/'runtime'/f'job-{task}').exists()
             for path in walls.glob('pending-*.png'):path.unlink()

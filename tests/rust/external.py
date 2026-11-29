@@ -118,7 +118,8 @@ def main():
             # Failed compilation and failed handshake both preserve the previous installation.
             (repository / 'src/main.rs').write_text('invalid rust code')
             task = install()
-            assert done(task)['state'] == 'failed'
+            outcome = done(task)
+            assert outcome['state'] == 'failed', (outcome, admin.call('task-log', id=task))
             assert guest.call('plugin-data', id='hello')[0] == 200
             (repository / 'src/main.rs').write_text(original.replace('"protocol":1,"id":"hello"', '"protocol":2,"id":"hello"'))
             assert done(install())['state'] == 'failed'

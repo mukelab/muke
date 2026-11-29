@@ -12,8 +12,28 @@ const {openPage} = require('../cdp.cjs');
  };
  try {
   await page.goto(base+'/wallpapers');
-  await until('document.querySelectorAll(".media-tile").length===2');
+  await until('document.querySelectorAll(".media-tile").length===3');
   assert.ok(await page.evalJs(`!!document.querySelector('link[href="/plugins/wallpapers/plugin.css"]')`));
+  await page.evalJs(`(async () => {
+   const {store} = await import('/assets/lib/store.js');
+   store.state.options.gallery_batch = 1;
+   document.querySelector('[data-filter=all]').click();
+  })()`);
+  await until('document.querySelectorAll(".media-tile").length===3');
+  for (const index of [1, 2]) {
+   const expected = await page.evalJs(`(() => {
+    const card = document.querySelectorAll('.media-tile')[${index}];
+    card.querySelector('.tile-preview').click();
+    return {name: card.dataset.wallName, file: new URL(card.querySelector('img').src).searchParams.get('file')};
+   })()`);
+   await until('!!document.querySelector("#lightbox .lb-layer.current img") && !document.querySelector("#lightbox").classList.contains("loading")');
+   const actual = await page.evalJs(`(() => {
+    const img = document.querySelector('#lightbox .lb-layer.current img');
+    return {name: img.alt, file: new URL(img.src).searchParams.get('file')};
+   })()`);
+   assert.deepEqual(actual, expected);
+   await page.evalJs(`import('/assets/components/lightbox.js').then(m => m.closeLightbox())`);
+  }
   await page.evalJs('document.querySelector("[data-filter=portrait]").click()');
   await until('document.querySelectorAll(".media-tile").length===1');
   assert.ok(await page.evalJs('document.querySelector(".wall-caption").textContent.includes("竖屏")'));

@@ -1,14 +1,18 @@
 // 轻量 CDP 助手（无第三方依赖，使用 Node 原生 WebSocket）
 const { spawn } = require('child_process');
+const fs = require('fs');
 
 async function openPage(url, width = 1440, height = 900) {
  const port = 9460 + Math.floor(Math.random() * 300);
+ const userDataDir = `/tmp/mkblog-smoke-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+ fs.mkdirSync(userDataDir, { recursive: true });
  const chrome = spawn(process.env.CHROME_BIN || '/opt/google/chrome/chrome', [
   '--headless=new', '--no-sandbox', '--disable-gpu', '--no-proxy-server',
   `--window-size=${width},${height}`, `--remote-debugging-port=${port}`,
-  '--user-data-dir=/tmp/mkblog-smoke-' + Date.now(), 'about:blank',
+  `--user-data-dir=${userDataDir}`, 'about:blank',
  ], { stdio: ['ignore', 'ignore', 'pipe'] });
  let startupError = null, diagnostics = '', target;
+ if (process.env.CDP_DEBUG) console.error(`[cdp] port=${port} dir=${userDataDir}`);
  chrome.on('error', error => { startupError = error; });
  chrome.stderr.on('data', chunk => { diagnostics = (diagnostics + chunk.toString()).slice(-4000); });
  const deadline = Date.now() + 15000;

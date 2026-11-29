@@ -160,6 +160,7 @@ def main():
             scheduled=until(lambda:next((j for j in jobs() if j['id']>latest),None),8)
             assert done(scheduled['id'])['state']=='succeeded'
             subprocess.run(['node',str(ROOT/'tests/rust/plugins-browser.cjs'),base],check=True)
+            subprocess.run(['node',str(ROOT/'tests/rust/plugin-admin-browser.cjs'),base],check=True)
             first=guest.call('plugin-data',id='rss')[1]['data']['posts'][0]
             with sqlite3.connect(data/'blog.sqlite') as db:
                 db.execute("CREATE TRIGGER fail_remove BEFORE DELETE ON posts BEGIN SELECT RAISE(ABORT,'fixture failure'); END")

@@ -40,6 +40,8 @@ struct Entry {
 struct Sync {
     all: bool,
     feed: Option<String>,
+    /// 调度标记（由核心 schedules 注入）：RSS 同步本就无到期概念，仅用于透传
+    scheduled: bool,
 }
 fn short(value: &str, length: usize) -> String {
     value.chars().take(length).collect()

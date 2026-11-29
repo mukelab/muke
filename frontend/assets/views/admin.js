@@ -48,7 +48,7 @@ export function pluginFieldHTML(f) {
 }
 export function pluginCardHTML(pl) {
  const lastSync = pl.last_sync ? new Date(pl.last_sync * 1000).toLocaleString('zh-CN', {year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'}) : '';
- return `<div class="panel plugin-card" data-plugin="${esc(pl.id)}"><div class="plugin-head"><div class="plugin-title"><h2>${esc(pl.name)}</h2><span class="small-label">已同步 ${pl.post_count} 条${lastSync ? ' · 上次 ' + esc(lastSync) : ''}</span></div><div class="plugin-controls"><button class="secondary plugin-settings" type="button">设置</button><label class="switch-line"><input type="checkbox" class="plugin-enabled" ${pl.enabled ? 'checked' : ''}> 启用</label></div></div><p class="small-label plugin-desc">${esc(pl.description)}</p>${pl.installation ? `<p class="small-label">版本 ${esc(pl.version)} · ${esc(pl.installation.source)}</p>` : ''}${pl.last_error ? `<p class="plugin-error small-label">上次失败：${esc(pl.last_error)}</p>` : ''}<div class="plugin-actions"><button class="text-link plugin-sync" type="button" ${pl.methods && !pl.methods.includes('sync') ? 'hidden' : ''}>立即同步</button>${pl.installation ? '<button class="text-link plugin-rebuild" type="button">更新并重新编译</button>' : ''}${pl.supports_history ? `<button class="text-link plugin-sync-all" type="button">同步历史</button>` : ''}<span class="plugin-danger"><button class="text-link plugin-purge" type="button">清空动态</button><button class="text-link plugin-remove" type="button">移除插件</button></span></div></div>`;
+ return `<div class="panel plugin-card${pl.busy ? ' plugin-busy' : ''}" data-plugin="${esc(pl.id)}"><div class="plugin-head"><div class="plugin-title"><h2>${esc(pl.name)}${pl.page?.route ? ` <a class="text-link plugin-open" href="${esc(pl.page.route)}/" target="_blank" rel="noopener">打开页面 ${icon('arrow')}</a>` : ''}</h2><span class="small-label">已同步 ${pl.post_count} 条${lastSync ? ' · 上次 ' + esc(lastSync) : ''}</span><span class="plugin-task-state small-label" role="status">${pl.busy ? esc(pl.busy) : ''}</span></div><div class="plugin-controls"><button class="secondary plugin-settings" type="button">设置</button><label class="switch-line"><input type="checkbox" class="plugin-enabled" ${pl.enabled ? 'checked' : ''}> 启用</label></div></div><p class="small-label plugin-desc">${esc(pl.description)}</p>${pl.installation ? `<p class="small-label">版本 ${esc(pl.version)} · ${esc(pl.installation.source)}</p>` : ''}${pl.last_error ? `<p class="plugin-error small-label">上次失败：${esc(pl.last_error)}</p>` : ''}<div class="plugin-actions"><button class="text-link plugin-sync" type="button" ${pl.methods && !pl.methods.includes('sync') ? 'hidden' : ''}>立即同步</button>${pl.installation ? '<button class="text-link plugin-rebuild" type="button">更新并重新编译</button>' : ''}${pl.supports_history ? `<button class="text-link plugin-sync-all" type="button">同步历史</button>` : ''}<span class="plugin-danger"><button class="text-link plugin-purge" type="button">清空动态</button><button class="text-link plugin-remove" type="button">移除插件</button></span></div></div>`;
 }
 
 export function adminSectionHTML() {
@@ -119,7 +119,13 @@ export function adminSectionHTML() {
  if (store.adminTab === 'plugins') {
   if (store.pluginsAdmin === null) return '<p class="panel">正在读取插件…</p>';
   const cards = (store.pluginsAdmin || []).filter(pl => !pl.removed);
-  return pluginInstallHTML() + (cards.length ? `<div class="plugins-grid">${cards.map(pluginCardHTML).join('')}</div>` : empty('没有可用插件', '安装插件后在这里启用和配置。', 'grid'));
+  const term = (store.pluginFilter || '').trim().toLowerCase();
+  const visible = cards.filter(pl => !term || pl.name.toLowerCase().includes(term) || (pl.description || '').toLowerCase().includes(term));
+  const enabled = cards.filter(pl => pl.enabled).length;
+  const posts = cards.reduce((n, pl) => n + pl.post_count, 0);
+  const busy = cards.some(pl => pl.busy);
+  const toolbar = cards.length ? `<div class="panel plugin-toolbar"><div class="section-heading"><h2>已安装插件</h2><span class="small-label">${cards.length} 个插件 · ${enabled} 启用 · 共 ${posts} 条动态</span></div><div class="plugin-toolbar-row"><input id="plugin-search" type="search" placeholder="按名称或描述筛选…" value="${esc(store.pluginFilter || '')}" aria-label="筛选插件"><button class="secondary" id="plugin-sync-every" type="button" ${busy ? 'disabled' : ''}>全部同步</button><a class="text-link" href="/admin?tab=tasks">后台任务</a></div></div>` : '';
+  return pluginInstallHTML() + toolbar + (visible.length ? `<div class="plugins-grid" id="plugins-grid">${visible.map(pluginCardHTML).join('')}</div>` : (term ? empty('没有匹配的插件', '换个关键词试试。', 'grid') : empty('没有可用插件', '安装插件后在这里启用和配置。', 'grid')));
  }
  if (store.adminTab === 'settings') return `<div class="settings-cols"><div class="settings-left"><form id="profile-form" class="panel"><span class="eyebrow">PROFILE</span><h2>空间资料</h2><div class="avatar-edit"><span class="avatar-edit-preview" id="avatar-preview">${store.state.profile.avatar ? `<img src="${esc(store.state.profile.avatar)}" alt="">` : esc(store.state.profile.name.slice(0,1))}</span><div class="avatar-edit-actions"><button class="secondary" type="button" id="avatar-upload">更换头像</button><button class="text-link" type="button" id="avatar-remove">移除头像</button></div><input type="file" id="avatar-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" hidden></div><label>昵称<input name="name" maxlength="40" value="${profileName()}" required></label><label>用户名<input name="handle" maxlength="30" pattern="[a-zA-Z0-9_]+" value="${esc(store.state.profile.handle)}" required></label><div class="cover-edit"><div class="cover-edit-preview" id="cover-preview">${store.state.profile.cover ? `<img src="${esc(store.state.profile.cover)}" alt="">` : '<span class="small-label">未设置封面</span>'}</div><div class="cover-edit-actions"><label class="secondary" style="cursor:pointer">上传封面<input type="file" id="cover-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" hidden></label><button class="text-link" type="button" id="cover-remove">移除封面</button></div></div><label>封面角标文字（选填）<input name="cover_badge" maxlength="30" value="${esc(store.state.options.cover_badge || '')}" placeholder="如：日常 / 灵感 / 风景，留空不显示"></label><label>个人介绍<textarea name="bio" maxlength="160" required>${esc(store.state.profile.bio)}</textarea></label><button class="secondary" type="submit">保存资料</button></form><form id="password-form" class="panel"><span class="eyebrow">SECURITY</span><h2>修改密码</h2><label>当前密码<input name="current" type="password" required autocomplete="current-password"></label><label>新密码<input name="next" type="password" required minlength="10" maxlength="200" autocomplete="new-password" placeholder="至少 10 位"></label><label>确认新密码<input name="confirm" type="password" required minlength="10" maxlength="200" autocomplete="new-password"></label><button class="secondary" type="submit">更新密码</button></form><div class="panel"><span class="eyebrow">BACKUP</span><h2>备份与恢复</h2><p class="small-label">导出全部动态 / 文章 / 设置 / 上传图片为 JSON；导入将整体替换内容（登录账号保留）。不含壁纸原图及插件业务表，完整备份请使用 CLI。</p><div class="dialog-actions left"><button class="secondary" id="backup-export" type="button">导出备份</button><button class="secondary" id="backup-import-btn" type="button">导入备份</button><input type="file" id="backup-file" accept="application/json" hidden></div></div></div></div>`;
  const recentPosts = postsByDate().slice(0, 5);
@@ -279,7 +285,7 @@ export function bindAdminSection() {
   const id = b.dataset.commentSpam || b.dataset.commentApprove || b.dataset.commentDelete;
   try { await api('moderate-comment', {id: Number(id), op}); await loadCommentsAdmin(store.commentsFilter || 'all'); admin(); toast(op === 'delete' ? '已删除' : op === 'spam' ? '已标垃圾' : '已恢复'); } catch (e) { toast(e.message); }
  });
- bindPluginInstall(() => { store.adminTab = 'tasks'; pushHistory('/admin?tab=tasks'); admin(); });
+ bindPluginInstall(() => { watchPluginTasks(); });
  document.querySelectorAll('.plugin-card').forEach(card => {
   const id = card.dataset.plugin;
   const pl = (store.pluginsAdmin || []).find(x => x.id === id);
@@ -288,8 +294,8 @@ export function bindAdminSection() {
    rebuild.disabled = true;
    try {
     const result = await api('install-plugin', {source_kind:pl.installation.kind, source:pl.installation.source, path:pl.installation.path || ''});
-    toast(`已加入编译任务 #${result.task_id}`);
-    store.adminTab = 'tasks'; pushHistory('/admin?tab=tasks'); admin();
+    toast(`更新任务 #${result.task_id} 已排队，进度见下方状态`);
+    watchPluginTasks();
    } catch (error) { toast(error.message); rebuild.disabled = false; }
   };
   card.querySelector('.plugin-enabled').onchange = async e => {
@@ -335,6 +341,30 @@ export function bindAdminSection() {
    document.querySelector('#plugin-remove-dialog').showModal();
   };
  });
+ // 插件页工具条：筛选、全部同步与任务实时状态
+ const pluginSearch = document.querySelector('#plugin-search');
+ if (pluginSearch) {
+  pluginSearch.oninput = () => {
+   store.pluginFilter = pluginSearch.value;
+   clearTimeout(pluginSearch.timer);
+   pluginSearch.timer = setTimeout(() => { const pos = pluginSearch.value.length; admin(); const again = document.querySelector('#plugin-search'); if (again) { again.focus(); again.setSelectionRange(pos, pos); } }, 200);
+  };
+ }
+ const syncEvery = document.querySelector('#plugin-sync-every');
+ if (syncEvery) syncEvery.onclick = async () => {
+  syncEvery.disabled = true;
+  let queued = 0;
+  for (const pl of (store.pluginsAdmin || []).filter(x => x.enabled && !x.removed && (!x.methods || x.methods.includes('sync')))) {
+   try { await api('sync-plugin', {id: pl.id}); queued++; } catch {}
+  }
+  if (queued) { toast(`已排队 ${queued} 个插件的同步任务`); watchPluginTasks(); }
+  else { toast('没有需要同步的启用插件'); syncEvery.disabled = false; }
+ };
+ if (store.adminTab === 'plugins') {
+  watchPluginTasks();
+  const status = document.querySelector('#plugin-install-status');
+  if (status && store.pluginInstallDone && Date.now() - store.pluginInstallDone < 60000 && !status.textContent) status.textContent = '编译完成，插件已就绪';
+ }
  const backupBtn = document.querySelector('#backup-export');
  if (backupBtn) backupBtn.onclick = async () => {
   try {
@@ -475,3 +505,76 @@ export function bindAdminSection() {
 
 export async function loadPlugins(){try{store.pluginsAdmin=(await api('plugins')).plugins;}catch{store.pluginsAdmin=[];}}
 export async function loadCommentsAdmin(status = 'all'){try{const d=await apiGet('comments-admin',{status});store.commentsData=d;}catch{store.commentsData={comments:[],counts:{all:0,approved:0,pending:0,spam:0}};}}
+
+// 插件页任务实时状态：订阅任务流，直接修补卡片与工具条，不整页重渲染
+let pluginEvents = null;
+let hadActiveJobs = false;
+export function watchPluginTasks() {
+ const update = data => {
+  const jobs = (data.jobs || []).filter(job => ['plugin_sync','plugin_install'].includes(job.kind));
+  const busyByPlugin = {};
+  let installJob = null;
+  for (const job of jobs) {
+   const active = ['queued','running'].includes(job.state);
+   if (job.kind === 'plugin_sync' && active && job.resource?.startsWith('plugin:')) {
+    busyByPlugin[job.resource.slice(7)] = `${job.state === 'queued' ? '排队中' : '同步中'}${job.phase ? ' · ' + job.phase : ''}`;
+   }
+   if (job.kind === 'plugin_install' && active) installJob = job;
+  }
+  document.querySelectorAll('.plugin-card').forEach(card => {
+   const busy = busyByPlugin[card.dataset.plugin];
+   card.classList.toggle('plugin-busy', !!busy);
+   const label = card.querySelector('.plugin-task-state');
+   if (label) label.textContent = busy || '';
+   card.querySelectorAll('.plugin-sync,.plugin-sync-all,.plugin-rebuild').forEach(button => { button.disabled = !!busy; });
+  });
+  const installStatus = document.querySelector('#plugin-install-status');
+  if (installStatus) {
+   if (installJob) {
+    installStatus.textContent = `编译任务 #${installJob.id}：${installJob.phase || (installJob.state === 'queued' ? '排队中' : '执行中')}…`;
+    installStatus.dataset.task = installJob.id;
+   } else {
+    const previous = installStatus.dataset.task;
+    if (previous) {
+     const finished = (data.jobs || []).find(job => job.id === Number(previous));
+     if (finished && finished.state === 'succeeded') {
+      installStatus.dataset.task = '';
+      installStatus.textContent = '编译完成，正在刷新插件列表…';
+      store.pluginInstallDone = Date.now();
+      loadPlugins().then(() => {
+       if (store.page !== 'admin' || store.adminTab !== 'plugins') return;
+       admin();
+       const again = document.querySelector('#plugin-install-status');
+       if (again) again.textContent = '编译完成，插件已就绪';
+       toast('插件已就绪');
+      });
+     } else if (finished && ['failed','cancelled','interrupted'].includes(finished.state)) {
+      installStatus.textContent = finished.error ? `编译未完成：${finished.error}` : '编译未完成';
+      installStatus.dataset.task = '';
+     }
+    }
+   }
+  }
+  const syncEvery = document.querySelector('#plugin-sync-every');
+  if (syncEvery && Object.keys(busyByPlugin).length) syncEvery.disabled = true;
+  // 活跃任务清零后自动刷新列表（同步计数/上次时间/错误态随之更新）
+  const activeCount = Object.keys(busyByPlugin).length + (installJob ? 1 : 0);
+  if (hadActiveJobs && activeCount === 0 && store.page === 'admin' && store.adminTab === 'plugins') {
+   hadActiveJobs = false;
+   loadPlugins().then(() => { if (store.page === 'admin' && store.adminTab === 'plugins') admin(); });
+  } else if (activeCount > 0) {
+   hadActiveJobs = true;
+  }
+ };
+ if (pluginEvents) { update(awaitOnce(pluginEvents)); return; }
+ pluginEvents = new EventSource('/api/tasks/events');
+ pluginEvents.addEventListener('tasks', event => update(JSON.parse(event.data)));
+ pluginEvents.onerror = () => {};
+ onViewLeave(() => { pluginEvents?.close(); pluginEvents = null; });
+}
+function awaitOnce(events) {
+ return new Promise(resolve => {
+  const handler = event => { events.removeEventListener('tasks', handler); resolve(JSON.parse(event.data)); };
+  events.addEventListener('tasks', handler);
+ });
+}

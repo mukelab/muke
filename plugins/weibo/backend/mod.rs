@@ -19,6 +19,8 @@ static STATUS: LazyLock<regex::Regex> =
 #[serde(default, deny_unknown_fields)]
 struct Sync {
     all: bool,
+    /// 调度标记（由核心 schedules 注入），同步本身不区分来源
+    scheduled: bool,
 }
 struct Entry {
     key: String,

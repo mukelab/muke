@@ -419,32 +419,54 @@ impl Plugin for Wallpapers {
         )
         .fetch_one(&mut *tx)
         .await?;
-        let mut added = 0;
+        // 扫描登记全部壁纸；新壁纸（尚未发过动态）在登记后每 6 张合并为一条动态
+        let mut fresh: Vec<&Wall> = Vec::new();
         for wall in &walls {
             ctx.check()?;
             sqlx::query("INSERT INTO wallpapers(id,path,name,width,height,bytes,mtime) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET path=excluded.path,name=excluded.name,width=excluded.width,height=excluded.height,bytes=excluded.bytes,mtime=excluded.mtime")
                 .bind(&wall.id).bind(&wall.path).bind(&wall.name).bind(wall.width).bind(wall.height).bind(wall.bytes).bind(wall.mtime).execute(&mut *tx).await?;
-            if !template.is_empty() {
-                if backfilled {
-                    let reference = format!("wall:{}", wall.id);
-                    let date = DateTime::from_timestamp(wall.mtime, 0)
-                        .unwrap_or_else(Utc::now)
-                        .with_timezone(&app.config.timezone)
-                        .to_rfc3339();
-                    added+=sqlx::query("INSERT INTO posts(content,images,created_at,updated_at,source,source_key) SELECT ?,?,?,?,'wallpapers',? WHERE NOT EXISTS(SELECT 1 FROM wallpapers WHERE id=? AND post_id IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM posts WHERE source='wallpapers' AND source_key=?) AND NOT EXISTS(SELECT 1 FROM plugin_tombstones WHERE plugin='wallpapers' AND key=?)")
-                        .bind(template.replace("{name}",&wall.name)).bind(json!([reference]).to_string()).bind(&date).bind(&date).bind(&reference).bind(&wall.id).bind(&reference).bind(&reference).execute(&mut *tx).await?.rows_affected();
-                }
-                sqlx::query("UPDATE wallpapers SET post_id=1 WHERE id=?")
-                    .bind(&wall.id)
-                    .execute(&mut *tx)
-                    .await?;
+            let posted: bool = sqlx::query_scalar("SELECT post_id IS NOT NULL OR EXISTS(SELECT 1 FROM posts WHERE source='wallpapers' AND source_key=?) OR EXISTS(SELECT 1 FROM plugin_tombstones WHERE plugin='wallpapers' AND key=?) FROM wallpapers WHERE id=?")
+                .bind(format!("wall:{}", wall.id)).bind(format!("wall:{}", wall.id)).bind(&wall.id).fetch_one(&mut *tx).await?;
+            if !posted {
+                fresh.push(wall);
+            }
+        }
+        let mut added = 0;
+        if !template.is_empty() && backfilled {
+            for batch in fresh.chunks(6) {
+                let newest = batch[0];
+                let date = DateTime::from_timestamp(newest.mtime, 0)
+                    .unwrap_or_else(Utc::now)
+                    .with_timezone(&app.config.timezone)
+                    .to_rfc3339();
+                let references: Vec<String> = batch
+                    .iter()
+                    .map(|wall| format!("wall:{}", wall.id))
+                    .collect();
+                let content = if batch.len() == 1 {
+                    template.replace("{name}", &batch[0].name)
+                } else {
+                    format!("收了 {} 张新壁纸", batch.len())
+                };
+                let source_key = format!("wall-scan:{}", crate::auth::digest(&references.join(",")));
+                added += sqlx::query("INSERT INTO posts(content,images,created_at,updated_at,source,source_key) SELECT ?,?,?,?,'wallpapers',? WHERE NOT EXISTS(SELECT 1 FROM posts WHERE source='wallpapers' AND source_key=?)")
+                    .bind(content).bind(json!(references).to_string()).bind(&date).bind(&date).bind(&source_key).bind(&source_key).execute(&mut *tx).await?.rows_affected();
             }
         }
         if !template.is_empty() {
+            sqlx::query("UPDATE wallpapers SET post_id=1 WHERE id IN (SELECT value FROM json_each(?))")
+                .bind(json!(fresh.iter().map(|wall| &wall.id).collect::<Vec<_>>()).to_string())
+                .execute(&mut *tx)
+                .await?;
             sqlx::query("INSERT INTO settings(key,value) VALUES('plugin:wallpapers:backfilled','1') ON CONFLICT(key) DO NOTHING").execute(&mut *tx).await?;
         }
         ctx.check()?;
         tx.commit().await?;
+        if added > 0 {
+            if let Err(error) = crate::deploy::touch(app).await {
+                tracing::warn!(%error, "自动部署触碰失败");
+            }
+        }
         let names: HashSet<String> = walls
             .iter()
             .map(|wall| wall.cache(&root, &settings))

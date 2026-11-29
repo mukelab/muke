@@ -3,7 +3,7 @@ import { toast, esc } from '../lib/ui.js';
 import { onViewLeave } from '../lib/lifecycle.js';
 
 export function pluginInstallHTML() {
- return `<section class="panel"><div class="section-heading"><h2>安装独立插件</h2><button class="secondary" id="plugin-install-toggle" type="button">安装插件</button></div><form id="plugin-install-form" hidden><p class="small-label">安装会在服务机器上编译并执行仓库中的代码，请使用你信任的插件仓库。</p><p id="plugin-build-environment" class="small-label" role="status"></p><div class="options-grid"><label>来源<select name="source_kind"><option value="github">GitHub 仓库</option><option value="local">本地仓库</option></select></label><label><span id="plugin-source-label">GitHub 仓库地址</span><input name="source" type="text" required placeholder="https://github.com/作者/插件仓库"></label></div><p class="small-label" id="plugin-source-hint">支持公开 GitHub 仓库，编译默认分支。</p><button class="secondary" id="plugin-scan" type="button">扫描仓库</button><p id="plugin-scan-status" class="small-label" role="status"></p><label>插件子目录<select name="path"><option value="">仓库根目录</option></select></label><button class="primary" type="submit">编译并安装</button></form></section>`;
+ return `<section class="panel"><div class="section-heading"><h2>安装独立插件</h2><button class="secondary" id="plugin-install-toggle" type="button">安装插件</button></div><form id="plugin-install-form" hidden><p class="small-label">安装会在服务机器上编译并执行仓库中的代码，请使用你信任的插件仓库。</p><p id="plugin-build-environment" class="small-label" role="status"></p><div class="options-grid"><label>来源<select name="source_kind"><option value="github">GitHub 仓库</option><option value="local">本地仓库</option></select></label><label><span id="plugin-source-label">GitHub 仓库地址</span><input name="source" type="text" required placeholder="https://github.com/作者/插件仓库"></label></div><p class="small-label" id="plugin-source-hint">支持公开 GitHub 仓库，编译默认分支。</p><button class="secondary" id="plugin-scan" type="button">扫描仓库</button><p id="plugin-scan-status" class="small-label" role="status"></p><p id="plugin-install-status" class="small-label" role="status"></p><label>插件子目录<select name="path"><option value="">仓库根目录</option></select></label><button class="primary" type="submit">编译并安装</button></form></section>`;
 }
 
 export function bindPluginInstall(onQueued) {
@@ -64,7 +64,10 @@ export function bindPluginInstall(onQueued) {
   const button = form.querySelector('[type=submit]'); button.disabled = true;
   try {
    const result = await api('install-plugin', {...source(), path:scanned === identity() ? form.elements.path.value : ''});
-   toast(`已加入编译任务 #${result.task_id}`); onQueued();
+   const status = document.querySelector('#plugin-install-status');
+   if (status) { status.textContent = `编译任务 #${result.task_id} 已排队…`; status.dataset.task = result.task_id; }
+   toast(`已加入编译任务 #${result.task_id}，完成后自动刷新列表`);
+   onQueued();
   } catch (error) { toast(error.message); button.disabled = false; }
  };
 }

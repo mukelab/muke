@@ -36,8 +36,8 @@ const {openPage} = require('../cdp.cjs');
   assert.ok(await page.evalJs('document.querySelector("#plugin-source-hint").textContent.includes("绝对路径")'));
   assert.ok(await page.evalJs('!!document.querySelector("[data-plugin=hello] .plugin-rebuild")'));
   await page.evalJs(`document.querySelector('#plugin-install-form [name=source]').value=${JSON.stringify(process.argv[3])};document.querySelector('#plugin-install-form').requestSubmit()`);
-  await until('document.querySelector("#task-log-output")?.textContent.includes("Compiling")', 1800);
-  await until('document.querySelector("#plugin-install-refresh")?.hidden === false', 1800);
+  // 安装留在本页：等实时状态显示编译完成并自动刷新列表
+  await until('document.querySelector("#plugin-install-status")?.textContent.includes("编译完成")', 1800);
   assert.deepEqual(page.errors, []);
   console.log('PASS: standalone plugin page, installer submission, environment/source controls, rebuild button and live build logs');
  } finally { page.close(); }

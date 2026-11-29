@@ -23,7 +23,8 @@ const {openPage} = require('../cdp.cjs');
   await page.evalJs(`const f=document.querySelector('#plugin-install-form');f.elements.source_kind.value='local';f.elements.source_kind.dispatchEvent(new Event('change'));f.elements.source.value=${JSON.stringify(process.argv[3])};document.querySelector('#plugin-scan').click()`);
   await until('document.querySelector("#plugin-scan-status").textContent.includes("找到 2 个插件")');
   await page.evalJs('document.querySelector("#plugin-install-form [name=path]").value="plugins/hello";document.querySelector("#plugin-install-form").requestSubmit()');
-  await until('document.querySelector("#plugin-install-refresh")?.hidden===false',1800);
+  // 安装留在本页：等实时状态显示编译完成并自动刷新列表（插件卡片出现）
+  await until('!!document.querySelector(".plugin-card")',600);
   assert.deepEqual(page.errors,[]);
   console.log('PASS: model settings UI keeps keys hidden; multi-plugin scan, selection and install');
  }finally{page.close();}
