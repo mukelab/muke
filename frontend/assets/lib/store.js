@@ -2,6 +2,7 @@
 export const store = {
  state: null,
  posts: [],
+ detailPost: null,
  postsNext: null,
  postsTotal: 0,
  postsQuery: '',

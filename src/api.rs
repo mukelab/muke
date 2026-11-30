@@ -365,6 +365,17 @@ pub(crate) async fn posts_filtered(
         .map(|s| s.parse::<i64>().unwrap_or(0))
         .unwrap_or(30)
         .clamp(1, 100);
+    let id = params
+        .get("id")
+        .map(|value| value.parse::<i64>())
+        .transpose()
+        .map_err(|_| Error::Http(StatusCode::UNPROCESSABLE_ENTITY, "动态 ID 无效".into()))?;
+    if id.is_some_and(|id| id <= 0) {
+        return Err(Error::Http(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "动态 ID 无效".into(),
+        ));
+    }
     let search: String = text(params, "q").trim().chars().take(200).collect();
     let pattern = format!("%{search}%");
     let hidden = if source.is_none() {
@@ -375,8 +386,10 @@ pub(crate) async fn posts_filtered(
     let hidden = json!(hidden).to_string();
     let (source, prefix) = source.unwrap_or(("", None));
     let prefix = prefix.unwrap_or_default();
-    let filter = "content LIKE ? AND source NOT IN (SELECT value FROM json_each(?)) AND (?='' OR source=?) AND (?='' OR source_key LIKE ?)";
+    let filter = "(? IS NULL OR id=?) AND content LIKE ? AND source NOT IN (SELECT value FROM json_each(?)) AND (?='' OR source=?) AND (?='' OR source_key LIKE ?)";
     let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM posts WHERE {filter}"))
+        .bind(id)
+        .bind(id)
         .bind(&pattern)
         .bind(&hidden)
         .bind(source)
@@ -395,6 +408,8 @@ pub(crate) async fn posts_filtered(
         "SELECT p.*, (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id) AS like_count, (SELECT COUNT(*) FROM comments c WHERE c.kind='post' AND c.target_id=p.id AND c.status='approved') AS comment_count FROM posts p WHERE {filter}{extra} ORDER BY pinned DESC,created_at DESC,id DESC LIMIT ?"
     );
     let mut query = sqlx::query(&sql)
+        .bind(id)
+        .bind(id)
         .bind(&pattern)
         .bind(&hidden)
         .bind(source)

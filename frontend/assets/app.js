@@ -5,7 +5,7 @@ import { openLightbox } from './components/lightbox.js';
 import { renderComposeImages, renderEditImages } from './components/composer.js';
 import { mountGiscus } from './components/giscus.js';
 import { mountInlineComments } from './components/comments.js';
-import { feed } from './views/feed.js';
+import { feed, openPostDetail, closePostDetail } from './views/feed.js';
 import { loadArticles, articlesPage, articlePage } from './views/articles.js';
 import { admin, loadPlugins } from './views/admin.js';
 import { confirmEditorLeave, clearArticleDraft } from './components/editor-protection.js';
@@ -38,7 +38,7 @@ function renderPage() {
 }
 function goto(href, push = true) {
  let clean = href.replace(/\/index\.html$/, '');
- let path = clean.split('?')[0].replace(/\/+$/, '') || '/';
+ let path = clean.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
  let target = null, articleId = 0;
  const articleMatch = path.match(/^\/article\/(\d+)$/);
  if (path === '/') target = 'feed';
@@ -52,6 +52,13 @@ function goto(href, push = true) {
  if (push && target === store.page && !(target === 'article' && articleId !== store.currentArticleId) && newQuery === prevQuery) { window.scrollTo({top: 0, behavior: 'smooth'}); return true; }
  if (push && !confirmEditorLeave()) return true;
  if (push) pushHistory(clean || '/');
+ const postId = path === '/' ? Number(new URL(clean, location.origin).searchParams.get('post')) : 0;
+ if (postId > 0 && Number.isSafeInteger(postId)) {
+  if (!document.querySelector('.feed-layout > .timeline')) { store.page = 'feed'; feed(); }
+  openPostDetail(postId, false);
+  return true;
+ }
+ if (target === 'feed' && closePostDetail()) return true;
  store.page = target;
  store.currentArticleId = articleId;
  renderPage();
@@ -62,7 +69,7 @@ function goto(href, push = true) {
 document.addEventListener('click',async e=>{
  const pin = e.target.closest('[data-pin]');
  if (pin) {
-  const post = store.posts.find(p => p.id === Number(pin.dataset.pin));
+  const post = store.posts.find(p => p.id === Number(pin.dataset.pin)) || store.detailPost;
   pin.disabled = true;
   try {
    await api('pin-post', {id:post.id, pinned:Number(post.pinned) ? 0 : 1});
@@ -75,6 +82,7 @@ document.addEventListener('click',async e=>{
  const giscusLike = e.target.closest('[data-giscus-like]');
  if (giscusLike) {
   const id = Number(giscusLike.dataset.giscusLike);
+  if (store.page === 'feed') openPostDetail(id);
   const slot = document.querySelector(`[data-comments-slot="${id}"]`);
   if (slot) {
    slot.hidden = false;
@@ -84,13 +92,27 @@ document.addEventListener('click',async e=>{
   }
  }
  const like=e.target.closest('[data-like]');if(like){const id=Number(like.dataset.like);const was=store.likedIds.has(id);like.disabled=true;like.classList.toggle('liked',!was);like.querySelector('span').textContent=!was?'已点赞':'点赞';api('like',{id,token:store.likeToken}).then(r=>{store.likedIds.has(id)?store.likedIds.delete(id):store.likedIds.add(id);const small=like.querySelector('small')||like.appendChild(document.createElement('small'));small.textContent=r.count>0?` ${r.count}`:'';}).catch(()=>{like.classList.toggle('liked',was);like.querySelector('span').textContent=was?'已点赞':'点赞';toast('点赞失败，稍后再试');}).finally(()=>{like.disabled=false;});}
- const share=e.target.closest('[data-share]');if(share){const url=location.origin+'/#post-'+share.dataset.share;try{await navigator.clipboard.writeText(url);toast('动态链接已复制');}catch{toast('请复制链接：'+url);}}
- const edit=e.target.closest('[data-edit]');if(edit){const p=store.posts.find(p=>p.id===Number(edit.dataset.edit));const form=document.querySelector('#edit-form');form.elements.content.value=p.content;form.elements.id.value=p.id;store.editKeep=(p.images||[]).map(img=>img.ref).filter(Boolean);renderEditImages();document.querySelector('#edit-dialog').showModal();}
+ const share=e.target.closest('[data-share]');if(share){const url=location.origin+'/?post='+share.dataset.share;try{await navigator.clipboard.writeText(url);toast('动态链接已复制');}catch{toast('请复制链接：'+url);}}
+ const edit=e.target.closest('[data-edit]');if(edit){const p=store.posts.find(p=>p.id===Number(edit.dataset.edit)) || store.detailPost;const form=document.querySelector('#edit-form');form.elements.content.value=p.content;form.elements.id.value=p.id;store.editKeep=(p.images||[]).map(img=>img.ref).filter(Boolean);renderEditImages();document.querySelector('#edit-dialog').showModal();}
  const removeFile=e.target.closest('[data-remove-file]');if(removeFile){store.composeFiles.splice(Number(removeFile.dataset.removeFile),1);renderComposeImages();}
  const removeKeep=e.target.closest('[data-remove-keep]');if(removeKeep){store.editKeep=store.editKeep.filter(ref=>ref!==removeKeep.dataset.removeKeep);renderEditImages();}
  const shareArticle=e.target.closest('[data-share-article]');if(shareArticle){const url=location.origin+'/article/'+shareArticle.dataset.shareArticle;try{await navigator.clipboard.writeText(url);toast('文章链接已复制');}catch{toast('请复制链接：'+url);}}
- const media=e.target.closest('[data-media-post]');if(media){const post=store.posts.find(p=>p.id===Number(media.dataset.mediaPost));if(post?.images?.length){e.preventDefault();openLightbox(postItems(post.images),Number(media.dataset.mediaIndex),media.querySelector('img'));}}
- const postComments=e.target.closest('[data-post-comments]');if(postComments){const pid=Number(postComments.dataset.postComments);const slot=document.querySelector(`[data-comments-slot="${pid}"]`);if(slot){if(!slot.hidden){slot.hidden=true;}else{slot.hidden=false;if(!slot.firstChild){const post=store.posts.find(p=>p.id===pid);if(post)mountInlineComments(post,slot);}slot.scrollIntoView({block:'nearest',behavior:'smooth'});}}}
+ const media=e.target.closest('[data-media-post]');if(media){const post=store.posts.find(p=>p.id===Number(media.dataset.mediaPost)) || store.detailPost;if(post?.images?.length){e.preventDefault();openLightbox(postItems(post.images),Number(media.dataset.mediaIndex),media.querySelector('img'));}}
+ const postComments=e.target.closest('[data-post-comments]');
+ if(postComments){
+  const id=Number(postComments.dataset.postComments);
+  if(store.page==='feed') openPostDetail(id);
+  else if(store.page!=='post') {
+   const slot=document.querySelector(`[data-comments-slot="${id}"]`);
+   const post=store.posts.find(post=>post.id===id);
+   if(slot && post){slot.hidden=!slot.hidden;if(!slot.hidden && !slot.firstChild)mountInlineComments(post,slot);}
+  }
+  document.querySelector('.post-detail [data-comments-slot]')?.scrollIntoView({block:'nearest',behavior:'smooth'});
+ }
+ const back=e.target.closest('[data-post-back]');if(back){if(history.state?.postFromFeed)history.back();else goto('/');return;}
+ const card=e.target.closest('#post-list [data-post-detail]');
+ if(card && !e.target.closest('a,button,input,textarea,select,label') && !window.getSelection()?.toString() && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey){openPostDetail(Number(card.dataset.postDetail));}
+
  const del=e.target.closest('[data-delete]');if(del){store.pendingDelete=Number(del.dataset.delete);const d2=document.querySelector('#delete-dialog');d2.querySelector('h2').textContent='删除这条动态？';d2.querySelector('p').textContent='删除后无法恢复。';d2.showModal();}
  const editArticle=e.target.closest('[data-edit-article]');if(editArticle){const id=Number(editArticle.dataset.editArticle);try{const a=(await apiGet('articles',{id})).article;store.editingArticle=a;store.page='admin';admin();}catch(error){toast(error.message);}}
  const delArticle=e.target.closest('[data-delete-article]');if(delArticle){store.pendingArticleDelete=Number(delArticle.dataset.deleteArticle);const dialog=document.querySelector('#delete-dialog');dialog.querySelector('h2').textContent='删除这篇文章？';dialog.querySelector('p').textContent='删除后无法恢复，修订历史及不再使用的图片也会一并清理。';dialog.showModal();}
@@ -112,7 +134,7 @@ document.querySelector('#confirm-delete').onclick=async()=>{
  const dialog=document.querySelector('#delete-dialog');
  if(store.pendingPluginPurge){const id=store.pendingPluginPurge;store.pendingPluginPurge=null;dialog.close();try{await api('purge-plugin-posts',{id});await loadPlugins();admin();toast('已清空该插件的动态');}catch(e){toast(e.message);}return;}
  if(store.pendingArticleDelete){try{await api('delete-article',{id:store.pendingArticleDelete});clearArticleDraft(store.pendingArticleDelete);await loadArticles(true);if(store.editingArticle!==false&&store.editingArticle.id===store.pendingArticleDelete)store.editingArticle=false;store.pendingArticleDelete=0;dialog.close();admin();toast('文章已删除');}catch(e){toast(e.message);}return;}
- try{await api('delete-post',{id:store.pendingDelete});store.posts=(await api('posts')).posts;dialog.close();store.page==='admin'?admin():feed();toast('动态已删除');}catch(e){toast(e.message);}};
+ try{await api('delete-post',{id:store.pendingDelete});store.posts=(await api('posts')).posts;store.detailPost=null;dialog.close();store.page==='admin'?admin():feed();toast('动态已删除');}catch(e){toast(e.message);}};
 document.querySelector('#edit-form').onsubmit=async e=>{e.preventDefault();try{
  const data=new FormData(e.target);data.set('keep',JSON.stringify(store.editKeep));
  const response=await fetch('/api?action=save-post',{method:'POST',headers:{'X-CSRF-Token':store.state.csrf},body:data});
@@ -169,7 +191,8 @@ async function init(){
   else if (route === '/admin' && !store.isStatic) store.page = 'admin';
   else store.page = 'feed';
   renderPage();
-  if(location.hash.startsWith('#post-'))document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  const postId = route === '/' ? Number(new URLSearchParams(location.search).get('post') || location.hash.match(/^#post-(\d+)$/)?.[1]) : 0;
+  if (postId > 0 && Number.isSafeInteger(postId)) await openPostDetail(postId, false);
  }catch(e){store.main.innerHTML=empty('加载失败，请稍后重试',esc(e.message));}
 }
 init();
@@ -180,6 +203,13 @@ document.addEventListener('click', e => {
  if (!link || link.target || link.download || link.host !== location.host) return;
  if (link.hash && link.pathname === location.pathname && link.search === location.search) return;
  if (goto(link.getAttribute('href'))) e.preventDefault();
+});
+document.addEventListener('keydown', e => {
+ const card = e.target.closest('#post-list [data-post-detail]');
+ if (card && e.target === card && (e.key === 'Enter' || e.key === ' ')) {
+  e.preventDefault();
+  openPostDetail(Number(card.dataset.postDetail));
+ }
 });
 window.addEventListener('popstate', () => {
  if (acceptHistoryNavigation(confirmEditorLeave)) goto(location.pathname + location.search, false);

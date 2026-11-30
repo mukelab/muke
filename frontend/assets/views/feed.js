@@ -5,9 +5,72 @@ import { composer, bindComposer } from '../components/composer.js';
 import { articleExcerpt, articleText, readingMinutes, tagChips, articleCover, moreArticles } from './articles.js';
 import { apiGet, morePosts } from '../lib/api.js';
 import { beginView, onViewLeave } from '../lib/lifecycle.js';
-import { toast } from '../lib/ui.js';
+import { toast, postCommentsOn } from '../lib/ui.js';
+import { mountInlineComments } from '../components/comments.js';
+import { pushHistory } from '../lib/navigation.js';
+let detail = null;
 let stopMore = () => {};
 let searchType = 'all';
+
+export async function openPostDetail(id, push = true) {
+ const timeline = document.querySelector('.feed-layout > .timeline');
+ if (!timeline) return;
+ if (!detail) {
+  stopMore();
+  const saved = document.createDocumentFragment();
+  detail = {saved, scroll: window.scrollY, focus: document.activeElement, timeline};
+  saved.append(...timeline.childNodes);
+  onViewLeave(() => { detail = null; store.detailPost = null; });
+ }
+ detail.id = id;
+ const current = detail;
+ store.page = 'post';
+ if (push) {
+  pushHistory('/?post=' + id);
+  history.replaceState({...history.state, postFromFeed: true}, '', location.href);
+ }
+ timeline.innerHTML = `<section class="post-detail"><header class="post-detail-header"><button class="icon-button" data-post-back type="button" aria-label="返回动态列表">${icon('arrow')}</button><h1 tabindex="-1">动态</h1></header><div data-post-detail-content><p class="small-label">加载中…</p></div></section>`;
+ const host = timeline.querySelector('[data-post-detail-content]');
+ const search = document.querySelector('.side-search');
+ if (search) search.inert = true;
+ document.title = '动态 · ' + store.baseTitle;
+ timeline.querySelector('h1').focus({preventScroll: true});
+ window.scrollTo(0, 0);
+ try {
+  let post = store.posts.find(post => post.id === id) || (store.detailPost?.id === id ? store.detailPost : null);
+  if (!post && !store.isStatic) post = (await apiGet('posts', {id})).posts[0];
+  if (detail !== current || !host.isConnected) return;
+  store.detailPost = post || null;
+  if (!post) { host.innerHTML = empty('动态不存在', '这条动态可能已被删除。'); return; }
+  host.innerHTML = postHTML(post);
+  const slot = host.querySelector('[data-comments-slot]');
+  if (postCommentsOn()) {
+   slot.hidden = false;
+   mountInlineComments(post, slot);
+  }
+ } catch (error) {
+  if (detail === current && host.isConnected) host.innerHTML = empty('动态加载失败', error.message);
+ }
+}
+
+export function closePostDetail() {
+ if (!detail) return false;
+ const {saved, scroll, focus, timeline, id} = detail;
+ detail = null;
+ const post = store.posts.find(post => post.id === id) || store.detailPost;
+ const card = saved.querySelector(`[data-post-detail="${id}"]`);
+ if (post && card) card.outerHTML = postHTML(post);
+ timeline.replaceChildren(saved);
+ store.page = 'feed';
+ store.detailPost = null;
+ document.title = store.baseTitle;
+ const search = document.querySelector('.side-search');
+ if (search) search.inert = false;
+ bindFeedMore();
+ (focus?.isConnected ? focus : timeline.querySelector(`[data-post-detail="${id}"]`))?.focus({preventScroll: true});
+ window.scrollTo(0, scroll);
+ return true;
+}
 
 // 插件侧栏小组件：各 plugin.js 经 MKBLOG.registerWidget 注册，feed 渲染后统一挂载
 export function mountPluginWidgets() {
@@ -188,6 +251,10 @@ export function topTabsHTML(active = 'feed') {
 
 // 首页：X 式布局 —— 顶栏 tabs / 资料头 / 发布框 / 扁平时间线 + 右栏（搜索 · 订阅 · 最新文章 · 标签）
 export function feed() {
+ if (detail && store.page === 'post') {
+  if (store.posts.some(post => post.id === detail.id) || store.detailPost?.id === detail.id) { store.detailPost = null; openPostDetail(detail.id, false); return; }
+  closePostDetail();
+ }
  beginView();
  store.feedShown = 15;
  document.title = store.baseTitle;

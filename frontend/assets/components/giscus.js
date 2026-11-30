@@ -64,8 +64,8 @@ export function mountGiscus(kind, id, host, options) {
  }
  const page = new URL(location.href);
  page.searchParams.delete('giscus');
- // 动态的哈希用于登录返回和原文链接；讨论身份始终使用内容类型与 ID。
- if (kind === 'post') page.hash = `post-${id}`;
+ // 动态详情地址用于登录返回和原文链接；讨论身份始终使用内容类型与 ID。
+ if (kind === 'post') { page.pathname = '/'; page.search = '?post=' + id; page.hash = ''; }
  const params = new URLSearchParams({
   repo: options.giscus_repo, repoId: options.giscus_repo_id, categoryId: options.giscus_category_id,
   term: `${kind}:${id}`, strict: '1', theme: 'light', reactionsEnabled: '1', emitMetadata: '1',

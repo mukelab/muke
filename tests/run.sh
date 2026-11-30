@@ -15,5 +15,6 @@ python3 tests/rust/core.py
 python3 tests/rust/contract.py --report /tmp/muke-rust-baseline.json
 python3 tests/rust/plugins.py
 python3 tests/rust/wallpapers.py
+python3 tests/rust/post-detail.py
 python3 tests/rust/external.py
 python3 tests/rust/llm.py
