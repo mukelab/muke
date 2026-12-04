@@ -53,8 +53,10 @@ Android 客户端位于独立仓库 [muke-android](https://github.com/mukelab/mu
 ## 接口约定
 
 - 新接口使用 `/api/v1`。新增可选字段保持兼容，字段删除、类型变化和语义变化应进入新主版本。
+- 方法语义与 URL 规范：路径只含资源名词，不含动词。`GET` 读取；`POST` 在集合上创建或提交后台任务；`PATCH` 做单资源部分更新（置顶 `PATCH /posts/{id}`、站点设置、资料、密码、评论审核 `PATCH /comments/{id}`、部署与备份设置）；`PUT` 表达幂等的目标态设置（点赞 `PUT /posts/{id}/likes` 携带 `liked` 布尔值，服务端设为该状态而非取反）；`DELETE` 删除资源或取消进行中的操作（`DELETE /deployment` 取消部署）。
+- 创建类操作返回 `201 Created`：发表评论、上传媒体，以及导出、部署、评论同步、插件安装与同步等任务提交；返回体中的 `task_id` 即任务资源标识。其余成功响应为 `200`。
 - Web 使用 HttpOnly Cookie；写操作必须提交 `X-CSRF-Token`。Android 使用设备 Bearer token；业务权限校验复用同一实现。
-- 旧 `/api?action=...` 暂保留，Web 尚未迁移的操作和外部插件仍使用它。已有契约的 Web 操作通过统一请求层走 v1。
+- 旧 `/api?action=...` 暂保留（含点赞的取反语义），Web 尚未迁移的操作和外部插件仍使用它。已有契约的 Web 操作通过统一请求层走 v1。
 - 内容 ID 沿用现有整数，Kotlin 使用 Long；插件和设备 ID 是字符串，不在客户端解析其含义。
 - 时间沿用后端 RFC 3339 字符串。Android 详情页转换为设备时区，显示完整 `yyyy-MM-dd HH:mm`；时间线显示相对时间。
 - 内容分页使用不透明 `cursor` / `next_cursor`；事件使用单调递增整数 `after`，不得混用。

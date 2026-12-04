@@ -230,6 +230,7 @@ pub async fn thumbnail(
     Ok(())
 }
 
+#[derive(Clone)]
 pub struct Upload {
     pub field: String,
     pub name: String,

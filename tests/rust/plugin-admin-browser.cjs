@@ -22,6 +22,8 @@ const {openPage} = require('../cdp.cjs');
   await page.evalJs('document.querySelector("#plugin-sync-every").click()');
   await until('document.querySelector("#toast").textContent.includes("已排队 1 个插件")');
   await until('(async()=>{const jobs=await (await fetch("/api?action=tasks")).json();const job=(jobs.jobs||[]).find(j=>j.kind==="plugin_sync"&&j.id>window.__base);return !!job&&job.state==="succeeded";})()',600);
+  // SSE 推送刷新有滞后：等待按钮组恢复可用而非立即断言
+  await until('[...document.querySelectorAll("[data-plugin=rss] .plugin-actions button")].every(b=>!b.disabled)');
   assert.ok(await page.evalJs('[...document.querySelectorAll("[data-plugin=rss] .plugin-actions button")].every(b=>!b.disabled)'));
   assert.deepEqual(page.errors,[]);
   console.log('PASS: plugin toolbar stats/search/sync-all with live busy badges');

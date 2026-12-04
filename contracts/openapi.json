@@ -20,7 +20,7 @@
   "paths": {
     "/state": {
       "get": {
-        "operationId": "state",
+        "operationId": "getState",
         "responses": {
           "200": {
             "description": "成功",
@@ -125,7 +125,7 @@
     },
     "/devices": {
       "get": {
-        "operationId": "devices",
+        "operationId": "listDevices",
         "responses": {
           "200": {
             "description": "成功",
@@ -189,7 +189,7 @@
     },
     "/posts": {
       "get": {
-        "operationId": "posts",
+        "operationId": "listPosts",
         "responses": {
           "200": {
             "description": "成功",
@@ -240,7 +240,7 @@
         ]
       },
       "post": {
-        "operationId": "savePosts",
+        "operationId": "savePost",
         "responses": {
           "200": {
             "description": "成功",
@@ -285,7 +285,7 @@
     },
     "/posts/{id}": {
       "get": {
-        "operationId": "getPosts",
+        "operationId": "getPost",
         "responses": {
           "200": {
             "description": "成功",
@@ -326,7 +326,7 @@
         ]
       },
       "delete": {
-        "operationId": "deletePosts",
+        "operationId": "deletePost",
         "responses": {
           "200": {
             "description": "成功",
@@ -364,11 +364,61 @@
             }
           }
         ]
+      },
+      "patch": {
+        "operationId": "updatePost",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-legacy-action": "pin-post",
+        "x-path-bindings": {
+          "id": "id"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Object"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ]
       }
     },
     "/articles": {
       "get": {
-        "operationId": "articles",
+        "operationId": "listArticles",
         "responses": {
           "200": {
             "description": "成功",
@@ -419,7 +469,7 @@
         ]
       },
       "post": {
-        "operationId": "saveArticles",
+        "operationId": "saveArticle",
         "responses": {
           "200": {
             "description": "成功",
@@ -457,7 +507,7 @@
     },
     "/articles/{id}": {
       "get": {
-        "operationId": "getArticles",
+        "operationId": "getArticle",
         "responses": {
           "200": {
             "description": "成功",
@@ -498,7 +548,7 @@
         ]
       },
       "delete": {
-        "operationId": "deleteArticles",
+        "operationId": "deleteArticle",
         "responses": {
           "200": {
             "description": "成功",
@@ -538,61 +588,9 @@
         ]
       }
     },
-    "/posts/{id}/pin": {
-      "post": {
-        "operationId": "pinPost",
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Object"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "失败",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        },
-        "x-legacy-action": "pin-post",
-        "x-path-bindings": {
-          "id": "id"
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Object"
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ]
-      }
-    },
     "/posts/{id}/likes": {
-      "post": {
-        "operationId": "likePost",
+      "put": {
+        "operationId": "setPostLike",
         "responses": {
           "200": {
             "description": "成功",
@@ -644,7 +642,7 @@
     },
     "/comments": {
       "get": {
-        "operationId": "comments",
+        "operationId": "listComments",
         "responses": {
           "200": {
             "description": "成功",
@@ -673,6 +671,16 @@
       "post": {
         "operationId": "createComment",
         "responses": {
+          "201": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Object"
+                }
+              }
+            }
+          },
           "200": {
             "description": "成功",
             "content": {
@@ -709,7 +717,7 @@
     },
     "/comments/moderation": {
       "get": {
-        "operationId": "moderation",
+        "operationId": "listModeration",
         "responses": {
           "200": {
             "description": "成功",
@@ -735,11 +743,11 @@
         "x-legacy-action": "comments-admin"
       }
     },
-    "/comments/{id}/moderation": {
+    "/media": {
       "post": {
-        "operationId": "moderateComment",
+        "operationId": "uploadMedia",
         "responses": {
-          "200": {
+          "201": {
             "description": "成功",
             "content": {
               "application/json": {
@@ -749,48 +757,6 @@
               }
             }
           },
-          "default": {
-            "description": "失败",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        },
-        "x-legacy-action": "moderate-comment",
-        "x-path-bindings": {
-          "id": "id"
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Object"
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ]
-      }
-    },
-    "/media": {
-      "post": {
-        "operationId": "uploadMedia",
-        "responses": {
           "200": {
             "description": "成功",
             "content": {
@@ -832,7 +798,7 @@
       }
     },
     "/profile": {
-      "post": {
+      "patch": {
         "operationId": "profile",
         "responses": {
           "200": {
@@ -870,7 +836,7 @@
       }
     },
     "/settings": {
-      "post": {
+      "patch": {
         "operationId": "settings",
         "responses": {
           "200": {
@@ -908,7 +874,7 @@
       }
     },
     "/password": {
-      "post": {
+      "patch": {
         "operationId": "changePassword",
         "responses": {
           "200": {
@@ -983,7 +949,7 @@
         }
       },
       "get": {
-        "operationId": "models",
+        "operationId": "listModels",
         "responses": {
           "200": {
             "description": "成功",
@@ -1013,6 +979,16 @@
       "post": {
         "operationId": "installPlugin",
         "responses": {
+          "201": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            }
+          },
           "200": {
             "description": "成功",
             "content": {
@@ -1087,8 +1063,18 @@
     },
     "/export": {
       "post": {
-        "operationId": "exportSite",
+        "operationId": "createExport",
         "responses": {
+          "201": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Object"
+                }
+              }
+            }
+          },
           "200": {
             "description": "成功",
             "content": {
@@ -1125,8 +1111,18 @@
     },
     "/deployment": {
       "post": {
-        "operationId": "deploy",
+        "operationId": "createDeployment",
         "responses": {
+          "201": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Object"
+                }
+              }
+            }
+          },
           "200": {
             "description": "成功",
             "content": {
@@ -1161,7 +1157,7 @@
         }
       },
       "get": {
-        "operationId": "deployment",
+        "operationId": "getDeployment",
         "responses": {
           "200": {
             "description": "成功",
@@ -1185,11 +1181,37 @@
           }
         },
         "x-legacy-action": "deploy-status"
+      },
+      "delete": {
+        "operationId": "cancelDeployment",
+        "x-legacy-action": "cancel-deploy",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/plugins": {
       "get": {
-        "operationId": "plugins",
+        "operationId": "listPlugins",
         "responses": {
           "200": {
             "description": "成功",
@@ -1217,7 +1239,7 @@
     },
     "/tasks": {
       "get": {
-        "operationId": "tasks",
+        "operationId": "listTasks",
         "responses": {
           "200": {
             "description": "成功",
@@ -1245,7 +1267,7 @@
     },
     "/plugins/{pluginId}": {
       "get": {
-        "operationId": "pluginData",
+        "operationId": "getPluginData",
         "responses": {
           "200": {
             "description": "成功",
@@ -1437,6 +1459,16 @@
       "post": {
         "operationId": "syncPlugin",
         "responses": {
+          "201": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Object"
+                }
+              }
+            }
+          },
           "200": {
             "description": "成功",
             "content": {
@@ -1486,7 +1518,7 @@
     },
     "/plugins/{pluginId}/native": {
       "get": {
-        "operationId": "pluginNative",
+        "operationId": "getPluginNative",
         "responses": {
           "200": {
             "description": "成功",
@@ -1526,7 +1558,7 @@
     },
     "/tasks/{id}/log": {
       "get": {
-        "operationId": "taskLog",
+        "operationId": "getTaskLog",
         "responses": {
           "200": {
             "description": "成功",
@@ -1883,7 +1915,7 @@
     },
     "/articles/{id}/revisions": {
       "get": {
-        "operationId": "revisions",
+        "operationId": "listRevisions",
         "x-legacy-action": "article-revisions",
         "responses": {
           "200": {
@@ -1925,7 +1957,7 @@
     },
     "/articles/{id}/revisions/{revision}": {
       "get": {
-        "operationId": "revision",
+        "operationId": "getRevision",
         "x-legacy-action": "article-revisions",
         "responses": {
           "200": {
@@ -2092,7 +2124,7 @@
       }
     },
     "/backup/settings": {
-      "post": {
+      "patch": {
         "operationId": "backupSettings",
         "x-legacy-action": "save-backup-settings",
         "responses": {
@@ -2130,7 +2162,7 @@
       }
     },
     "/deployment/settings": {
-      "post": {
+      "patch": {
         "operationId": "deploymentSettings",
         "x-legacy-action": "netlify-save",
         "responses": {
@@ -2161,63 +2193,6 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/DeploymentSettings"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/deployment/cancel": {
-      "post": {
-        "operationId": "cancelDeployment",
-        "x-legacy-action": "cancel-deploy",
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Result"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "失败",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/export/download": {
-      "get": {
-        "operationId": "downloadSite",
-        "x-legacy-action": "download-static",
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/zip": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "失败",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
               }
             }
           }
@@ -2449,7 +2424,7 @@
     },
     "/likes": {
       "get": {
-        "operationId": "likedPosts",
+        "operationId": "listLikes",
         "responses": {
           "200": {
             "description": "成功",
@@ -2490,6 +2465,16 @@
       "post": {
         "operationId": "syncComments",
         "responses": {
+          "201": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            }
+          },
           "200": {
             "description": "成功",
             "content": {
@@ -2522,6 +2507,87 @@
             }
           }
         }
+      }
+    },
+    "/export/archive": {
+      "get": {
+        "operationId": "downloadSite",
+        "x-legacy-action": "download-static",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/comments/{id}": {
+      "patch": {
+        "operationId": "updateComment",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-legacy-action": "moderate-comment",
+        "x-path-bindings": {
+          "id": "id"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Object"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ]
       }
     }
   },

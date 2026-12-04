@@ -1,5 +1,11 @@
 # 更新记录
 
+## 未发布
+
+- API 接口规范重构：v1 契约严格遵循 RESTful 语义——URL 只含资源名词（`PATCH /posts/{id}` 置顶、`PATCH /comments/{id}` 审核、`DELETE /deployment` 取消部署、`GET /export/archive` 下载站点包）；单资源部分更新改用 PATCH（设置、资料、密码、部署与备份配置）；点赞改为 `PUT /posts/{id}/likes` 幂等设定目标状态；创建类操作（评论、媒体上传、任务提交）返回 `201`；operationId 统一动词命名。
+- 服务端结构重构：`App` 状态独立成模块，巨型读写分发器按资源拆分为 `api/{posts,articles,state,media}` 与 `mutations/{settings,deployment,tasks,backup,plugins}` 小模块；v1 派发对契约缺失映射返回错误而非中断连接。
+- Web 与 Android 客户端随契约重新生成；Android 点赞请求携带目标状态。
+
 ## 0.5.0
 
 - 移除旧运行时、重复资源及迁移脚本，统一 Rust 测试、容器和发布流程；旧数据兼容性由固定样本回归验证。

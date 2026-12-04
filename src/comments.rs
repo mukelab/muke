@@ -358,7 +358,15 @@ pub async fn likes(app: &App, token: &str) -> Result<Value> {
     };
     Ok(json!({"liked":liked}))
 }
-pub async fn like(app: &App, peer: IpAddr, id: i64, token: &str) -> Result<Value> {
+/// 点赞状态设置：target 给定时按目标值设置（PUT 幂等语义），
+/// 缺省时按开关取反（legacy 兼容）。返回最终状态与总数。
+pub async fn like(
+    app: &App,
+    peer: IpAddr,
+    id: i64,
+    token: &str,
+    target: Option<bool>,
+) -> Result<Value> {
     if !valid_token(token) {
         return Err(Error::invalid("访客标识无效"));
     }
@@ -372,18 +380,26 @@ pub async fn like(app: &App, peer: IpAddr, id: i64, token: &str) -> Result<Value
     if !exists {
         return Err(Error::not_found("动态不存在"));
     }
-    let removed = sqlx::query("DELETE FROM post_likes WHERE post_id=? AND token=?")
-        .bind(id)
-        .bind(token)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected()
-        > 0;
-    if !removed {
+    let liked: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM post_likes WHERE post_id=? AND token=?)")
+            .bind(id)
+            .bind(token)
+            .fetch_one(&mut *tx)
+            .await?;
+    let wanted = target.unwrap_or(!liked);
+    if wanted == liked {
+        // 已是目标状态：无写入，保持幂等
+    } else if wanted {
         sqlx::query("INSERT INTO post_likes(post_id,token,created_at) VALUES(?,?,?)")
             .bind(id)
             .bind(token)
             .bind(app.config.now())
+            .execute(&mut *tx)
+            .await?;
+    } else {
+        sqlx::query("DELETE FROM post_likes WHERE post_id=? AND token=?")
+            .bind(id)
+            .bind(token)
             .execute(&mut *tx)
             .await?;
     }
@@ -392,7 +408,7 @@ pub async fn like(app: &App, peer: IpAddr, id: i64, token: &str) -> Result<Value
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(json!({"ok":true,"liked":!removed,"count":count}))
+    Ok(json!({"ok":true,"liked":wanted,"count":count}))
 }
 
 /// 按 term（`post:{id}` / `article:{id}`）同步评论与点赞数；远端异常只中止同步。

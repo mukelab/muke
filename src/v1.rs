@@ -33,6 +33,8 @@ pub fn router() -> Router<App> {
             let filter = match method.as_str() {
                 "get" => MethodFilter::GET,
                 "post" => MethodFilter::POST,
+                "put" => MethodFilter::PUT,
+                "patch" => MethodFilter::PATCH,
                 "delete" => MethodFilter::DELETE,
                 _ => unreachable!(),
             };
@@ -131,7 +133,9 @@ async fn dispatch(
             )
             .into_response());
         }
-        "devices" => return Ok(Json(crate::devices::list(&app, &session).await?).into_response()),
+        "listDevices" => {
+            return Ok(Json(crate::devices::list(&app, &session).await?).into_response());
+        }
         "revokeDevice" => {
             return Ok(Json(
                 crate::devices::revoke(&app, &session, query.get("deviceId").unwrap()).await?,
@@ -155,7 +159,7 @@ async fn dispatch(
                 .unwrap_or(0);
             return Ok(Json(crate::events::list(&app, &session, after).await?).into_response());
         }
-        "pluginNative" => {
+        "getPluginNative" => {
             session.require_admin()?;
             let plugin = app.plugins.get(query.get("id").unwrap())?;
             if let Some(native) = plugin.manifest().get("native") {
@@ -166,13 +170,15 @@ async fn dispatch(
         }
         _ => {}
     }
-    let action = operation["x-legacy-action"].as_str().unwrap();
+    let action = operation["x-legacy-action"]
+        .as_str()
+        .ok_or_else(|| Error::Internal(format!("契约操作 {op} 缺少 x-legacy-action 映射")))?;
     query.insert("action".into(), action.into());
     if request.method() == Method::GET {
         api::api(State(app), Query(query), Extension(session)).await
     } else {
         request.extensions_mut().insert(Parameters(parameters));
-        if request.method() == Method::DELETE
+        if matches!(request.method(), &Method::DELETE | &Method::PATCH)
             && !request.headers().contains_key(header::CONTENT_TYPE)
         {
             *request.body_mut() = Body::from("{}");
@@ -186,6 +192,7 @@ async fn dispatch(
 
 pub async fn middleware(State(app): State<App>, mut request: Request, next: Next) -> Response {
     let request_id = auth::random_token().unwrap_or_default();
+    let (method, path) = (request.method().clone(), request.uri().path().to_owned());
     let public_auth = matches!(
         request.uri().path(),
         "/api/v1/auth/login" | "/api/v1/auth/refresh"
@@ -208,6 +215,16 @@ pub async fn middleware(State(app): State<App>, mut request: Request, next: Next
     } else {
         auth::middleware(State(app), request, next).await
     };
+    // 契约声明 201 的创建类操作：成功后从 200 提升为 Created
+    if response.status() == axum::http::StatusCode::OK
+        && method == Method::POST
+        && CONTRACT["paths"][path.strip_prefix("/api/v1").unwrap_or("")]
+            [&method.as_str().to_lowercase()]["responses"]
+            .as_object()
+            .is_some_and(|responses| responses.contains_key("201"))
+    {
+        *response.status_mut() = axum::http::StatusCode::CREATED;
+    }
     if response.status().is_client_error() || response.status().is_server_error() {
         let status = response.status();
         let bytes = to_bytes(

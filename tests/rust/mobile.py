@@ -17,7 +17,8 @@ with tempfile.TemporaryDirectory(prefix='muke-mobile-') as temporary:
         wait_ready(base,process)
         web=Client(base);web.state();assert web.call('setup',{'username':'tester','password':'Password12345'})[0]==200;web.state()
         def call(path,body=None,token=None,method=None):
-            headers={'Content-Type':'application/json'}
+            headers={}
+            if body is not None:headers['Content-Type']='application/json'
             if token:headers['Authorization']='Bearer '+token
             request=urllib.request.Request(base+'/api/v1'+path,data=json.dumps(body).encode() if body is not None else None,headers=headers,method=method)
             opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -35,19 +36,23 @@ with tempfile.TemporaryDirectory(prefix='muke-mobile-') as temporary:
         assert call('/posts',{'content':'Native post'},access)[0]==200
         post=call('/posts',token=access)[1]['posts'][0]
         assert call('/posts/'+str(post['id']),token=access)[1]['posts'][0]['content']=='Native post'
-        assert call('/comments',{'kind':'post','target':post['id'],'author':'Mobile','content':'Native comment'},access)[0]==200
+        assert call('/posts/'+str(post['id']),{'pinned':1},access,'PATCH')[0]==200
+        assert call('/posts',token=access)[1]['posts'][0]['pinned']==1
+        assert call('/posts/'+str(post['id']),{'pinned':0},access,'PATCH')[0]==200
+        assert call('/comments',{'kind':'post','target':post['id'],'author':'Mobile','content':'Native comment'},access)[0]==201
         visitor='a'*32
         assert call('/likes?token='+visitor,token=access)[1]['liked']==[]
-        like=call('/posts/'+str(post['id'])+'/likes',{'token':visitor},access)[1]
+        like=call('/posts/'+str(post['id'])+'/likes',{'token':visitor,'liked':True},access,'PUT')[1]
         assert like['liked'] and like['count']==1,like
         assert call('/likes?token='+visitor,token=access)[1]['liked']==[post['id']]
-        unlike=call('/posts/'+str(post['id'])+'/likes',{'token':visitor},access)[1]
+        unlike=call('/posts/'+str(post['id'])+'/likes',{'token':visitor,'liked':False},access,'PUT')[1]
+        assert call('/posts/'+str(post['id'])+'/likes',{'token':visitor,'liked':False},access,'PUT')[1]['liked']==False  # 幂等
         assert not unlike['liked'] and unlike['count']==0,unlike
         assert call('/likes?token='+visitor,token=access)[1]['liked']==[]
         comments=call('/comments?kind=post&target='+str(post['id']),token=access)[1]['comments']
         # Disable the rate limit for two immediate fixture comments.
-        assert call('/settings',{'comment_rate_seconds':0},access)[0]==200
-        assert call('/comments',{'kind':'post','target':post['id'],'author':'Mobile','content':'Native reply','reply_to':comments[0]['id']},access)[0]==200
+        assert call('/settings',{'comment_rate_seconds':0},access,'PATCH')[0]==200
+        assert call('/comments',{'kind':'post','target':post['id'],'author':'Mobile','content':'Native reply','reply_to':comments[0]['id']},access)[0]==201
         replies=call('/comments?kind=post&target='+str(post['id']),token=access)[1]['comments']
         assert replies[-1]['reply_to']==comments[0]['id'] and replies[-1]['reply_name']=='Mobile',replies
         events=call('/events?after=0',token=access)[1]
@@ -60,19 +65,20 @@ with tempfile.TemporaryDirectory(prefix='muke-mobile-') as temporary:
         assert call('/devices/'+tokens['device_id']+'/push',token=access)[1]['subscription'] is None
         assert call('/devices/'+tokens['device_id']+'/push',{'endpoint':'http://invalid','p256dh':'bad','auth':'bad'},access)[0]==422
         assert call('/devices/'+tokens['device_id']+'/push/test',{},access)[0]==422
-        assert call('/deployment/settings',{'site':'my-site-123','token':'secret-token'},access)[0]==200
-        assert call('/deployment/settings',{'site':'my-site-456','token':''},access)[0]==200
+        assert call('/deployment/settings',{'site':'my-site-123','token':'secret-token'},access,'PATCH')[0]==200
+        assert call('/deployment/settings',{'site':'my-site-456','token':''},access,'PATCH')[0]==200
         with sqlite3.connect(data/'blog.sqlite') as db:
             assert db.execute("SELECT value FROM settings WHERE key='netlify_token'").fetchone()[0]=='secret-token'
-        assert call('/deployment/settings',{'site':'','token':''},access)[0]==200
+        assert call('/deployment/settings',{'site':'','token':''},access,'PATCH')[0]==200
+        assert call('/deployment',None,access,'DELETE')[0]==409  # 无进行中部署
         assert call('/posts/'+str(post['id']),{'id':post['id']+1},access,'DELETE')[0]==200
         assert call('/posts',token=access)[1]['total']==0
         assert call('/comments/sync',{})[0] in (401,403)
         assert call('/comments/sync',{},access)[0]==422
         assert not call('/state',token=access)[1]['capabilities']['comment_sync']
-        assert call('/settings',{'comment_provider':'giscus','giscus_repo':'owner/repo','giscus_repo_id':'R_test','giscus_category_id':'DIC_test'},access)[0]==200
+        assert call('/settings',{'comment_provider':'giscus','giscus_repo':'owner/repo','giscus_repo_id':'R_test','giscus_category_id':'DIC_test'},access,'PATCH')[0]==200
         assert call('/state',token=access)[1]['capabilities']['comment_sync']
-        status,sync=call('/comments/sync',{},access);assert status==200 and sync['task_id']>0,sync
+        status,sync=call('/comments/sync',{},access);assert status==201 and sync['task_id']>0,sync
         subprocess.run(['node',str(ROOT/'tests/rust/comment-sync-browser.cjs'),base],cwd=ROOT,check=True)
         with sqlite3.connect(data/'runtime'/'tasks.sqlite') as db:
             jobs=db.execute("SELECT state,result FROM jobs WHERE kind='comment_sync'").fetchall()
