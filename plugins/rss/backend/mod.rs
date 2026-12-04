@@ -392,6 +392,12 @@ impl Plugin for Rss {
         if failed > 0 && failed == total {
             bail!("全部订阅源同步失败，请查看各源错误");
         }
+        // 订阅产生新动态时触碰自动部署防抖（与壁纸插件一致；手动单源同步同样生效）
+        if added > 0
+            && let Err(error) = crate::deploy::touch(app).await
+        {
+            tracing::warn!(%error, "自动部署触碰失败");
+        }
         Ok(json!({"added":added,"failed_feeds":failed}))
     }
     async fn references(&self, app: &App, reference: &str) -> Result<bool> {
