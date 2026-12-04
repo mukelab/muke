@@ -44,7 +44,7 @@ flowchart TD
 
 `contracts/openapi.json` 是路径、HTTP 方法和传输模型的唯一来源。后端按契约注册路由，再调用现有业务处理函数。Web 和 Android 的操作目录由 `scripts/generate-clients.py` 生成，不手工维护路径。
 
-Android 客户端位于独立仓库 [muke-android](https://github.com/mukeelab/muke-android)。`contracts/` 与生成脚本在两个仓库各存一份，修改契约后需在两边分别运行生成并提交；生成器按仓库结构自动选择输出目标（服务端仓库出 web + Rust，客户端仓库出 Kotlin）。
+Android 客户端位于独立仓库 [muke-android](https://github.com/mukelab/muke-android)。`contracts/` 与生成脚本在两个仓库各存一份，修改契约后需在两边分别运行生成并提交；生成器按仓库结构自动选择输出目标（服务端仓库出 web + Rust，客户端仓库出 Kotlin）。
 
 目前只对部分核心模型生成了完整 DTO；部分管理接口仍采用开放 JSON 对象，Android 页面也仍有动态 JSON 读取。后续应逐项补全 schema 与 DTO 使用，不能把这一阶段的生成器当作完整通用 OpenAPI SDK。
 

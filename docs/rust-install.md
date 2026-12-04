@@ -14,7 +14,7 @@ if ! command -v magick >/dev/null; then
 fi
 ```
 
-1. 从 [GitHub Releases](https://github.com/mukeelab/muke/releases) 下载对应架构的 tar.gz 与 `SHA256SUMS`，校验、解压并自检：
+1. 从 [GitHub Releases](https://github.com/mukelab/muke/releases) 下载对应架构的 tar.gz 与 `SHA256SUMS`，校验、解压并自检：
 
    ```sh
    sha256sum --ignore-missing -c SHA256SUMS
