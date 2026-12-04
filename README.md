@@ -16,7 +16,7 @@ Rust + SQLite 的个人动态、文章与收藏站。单二进制后端，独立
 
 ## 快速开始
 
-从 [Releases](https://github.com/xxyangyoulin/muke/releases) 下载对应架构安装包及 `SHA256SUMS`。需要 Linux（glibc 2.39+，如 Ubuntu 24.04）和 ImageMagick。
+从 [Releases](https://github.com/mukeelab/muke/releases) 下载对应架构安装包及 `SHA256SUMS`。需要 Linux（glibc 2.39+，如 Ubuntu 24.04）和 ImageMagick。
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS
@@ -32,7 +32,7 @@ cd muke-0.5.0
 
 后台安装：填写公开 GitHub 仓库地址，或服务机器上的本地仓库路径，扫描并选择插件后即可编译、安装和更新。需要 Git、Rust/Cargo 和 C 编译工具。
 
-后台「模型」统一配置 OpenAI / 兼容接口和 Anthropic，供插件调用。[独立插件仓库](https://github.com/xxyangyoulin/muke-plugins) 提供 GitHub 项目关注插件。
+后台「模型」统一配置 OpenAI / 兼容接口和 Anthropic，供插件调用。[独立插件仓库](https://github.com/mukeelab/muke-plugins) 提供 GitHub 项目关注插件。
 
 插件作者只维护自己的 Cargo 工程和前端资源，无须依赖或重编译 MUKE。参见 [开发指南](docs/rust-external-plugins.md) 和 [最小示例](examples/standalone-plugin)。现有内置插件仍随主程序编译。
 

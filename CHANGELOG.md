@@ -7,7 +7,7 @@
 - 插件通过进程协议接入动态、页面、静态导出与备份恢复，无须重编译主程序。
 - 新增公共模型服务，支持 OpenAI Responses、Chat Completions 和 Anthropic Messages，统一管理密钥、并发、重试、取消及调用记录。
 - 插件可声明模型调用能力；任务页展示批量处理的成功、部分失败及失败结果。
-- 提供独立的 [GitHub 项目关注插件](https://github.com/xxyangyoulin/muke-plugins)，支持增量分析、自定义提示词和试运行；通过后台另行安装。
+- 提供独立的 [GitHub 项目关注插件](https://github.com/mukeelab/muke-plugins)，支持增量分析、自定义提示词和试运行；通过后台另行安装。
 - 精简安装与插件开发文档，补充独立插件和模型服务的集成验证。
 
 ## 0.4.0

@@ -11,4 +11,4 @@ printf '%s\n' '{"protocol":1,"method":"check","params":{},"config":{},"state":nu
 
 在 MUKE 后台的「插件 → 安装插件」填写自己的公开 GitHub 仓库地址，或选择「本地仓库」并填写服务机器上的仓库绝对路径。安装完成后刷新页面、启用插件，然后同步；`/hello` 页面同时支持动态站与静态导出。
 
-开发协议见 [MUKE 独立插件指南](https://github.com/xxyangyoulin/muke/blob/master/docs/rust-external-plugins.md)。更改 ID 时，同时修改 `check` 响应、前端数据键和页面路由；修改版本时同步更新 Cargo.toml、Cargo.lock 与 plugin.json。
+开发协议见 [MUKE 独立插件指南](https://github.com/mukeelab/muke/blob/master/docs/rust-external-plugins.md)。更改 ID 时，同时修改 `check` 响应、前端数据键和页面路由；修改版本时同步更新 Cargo.toml、Cargo.lock 与 plugin.json。
