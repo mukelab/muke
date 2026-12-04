@@ -127,7 +127,11 @@ async fn main() -> Result<()> {
                     axum::http::header::CACHE_CONTROL,
                     axum::http::HeaderValue::from_static("no-store"),
                 ));
-            let app=muke::plugins::assets(app)
+            let versioned = muke::v1::router().route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                muke::v1::middleware,
+            ));
+            let app=muke::plugins::assets(app.merge(versioned))
                 .route("/health",get(||async {axum::Json(serde_json::json!({"ok":true}))}))
                 .fallback_service(ServeDir::new(&frontend).fallback(tower_http::services::ServeFile::new(frontend.join("index.html"))))
                 .with_state(state)
@@ -146,6 +150,8 @@ async fn main() -> Result<()> {
                 tokio::select! { _=tokio::signal::ctrl_c()=>{}, _=term.recv()=>{} }
                 signal_stop.cancel();
             });
+            let push_state = worker_state.clone();
+            let push_worker = tokio::spawn(muke::push::run(push_state));
             let worker_stop = stop.clone();
             let worker = tokio::spawn(async move {
                 let result = tasks::run(worker_state, work, worker_stop.clone()).await;
@@ -168,6 +174,9 @@ async fn main() -> Result<()> {
             tokio::time::timeout(std::time::Duration::from_secs(10), worker)
                 .await
                 .context("任务关闭超时")???;
+            tokio::time::timeout(std::time::Duration::from_secs(20), push_worker)
+                .await
+                .context("推送关闭超时")???;
             result?;
         }
         action => {

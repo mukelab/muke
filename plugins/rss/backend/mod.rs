@@ -242,9 +242,11 @@ impl Plugin for Rss {
             value
         }).collect();
         let feed = params.get("feed").filter(|s| valid_id(s));
+        let mut post_params = params.clone();
+        post_params.remove("id");
         let mut result = crate::api::posts_filtered(
             app,
-            params,
+            &post_params,
             Some(("rss", feed.map(|s| format!("rss:{s}:%")))),
         )
         .await?;

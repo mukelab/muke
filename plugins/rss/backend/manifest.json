@@ -72,5 +72,72 @@
   "frontend": {
     "module": "plugin.js",
     "style": "plugin.css"
+  },
+  "native": {
+    "version": 1,
+    "pages": [
+      {
+        "id": "feeds",
+        "title": "订阅源",
+        "collection": "feeds",
+        "title_field": "title",
+        "subtitle_field": "url",
+        "actions": [
+          {
+            "title": "添加订阅源",
+            "values": {
+              "op": "add"
+            },
+            "fields": [
+              {
+                "key": "url",
+                "title": "RSS / Atom 地址",
+                "required": true,
+                "type": "text"
+              },
+              {
+                "key": "alias",
+                "title": "显示名称",
+                "type": "text"
+              }
+            ]
+          },
+          {
+            "title": "同步此订阅",
+            "values": {
+              "op": "sync"
+            },
+            "bindings": {
+              "feed_id": "id"
+            }
+          },
+          {
+            "title": "取消订阅",
+            "confirm": true,
+            "values": {
+              "op": "remove"
+            },
+            "bindings": {
+              "feed_id": "id"
+            },
+            "fields": [
+              {
+                "key": "purge",
+                "title": "同时删除关联动态",
+                "type": "boolean"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "entries",
+        "title": "订阅动态",
+        "collection": "posts",
+        "title_field": "content",
+        "time_field": "created_at",
+        "paginated": true
+      }
+    ]
   }
 }

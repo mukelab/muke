@@ -395,8 +395,7 @@ pub async fn like(app: &App, peer: IpAddr, id: i64, token: &str) -> Result<Value
     Ok(json!({"ok":true,"liked":!removed,"count":count}))
 }
 
-/// 静态导出用：按 term（`post:{id}` / `article:{id}`）查询 giscus 讨论的评论与点赞数。
-/// 评论数为评论加回复，跨分页累加；无讨论时记零，远端异常则报错中止导出。
+/// 按 term（`post:{id}` / `article:{id}`）同步评论与点赞数；远端异常只中止同步。
 pub async fn giscus_counts(
     network: &crate::network::Client,
     repo: &str,
@@ -706,62 +705,64 @@ mod submit_tests {
     }
 }
 
-/// 导出用的 giscus 计数带缓存：`giscus_refresh_hours` 小时内的结果直接复用（0 表示每次都查），
-/// 只对新增或过期的 term 发起网络查询。
 pub async fn giscus_counts_cached(
     app: &App,
     terms: &[String],
-    stop: &CancellationToken,
-) -> Result<BTreeMap<String, Value>> {
-    let settings = Settings::load(app).await?;
-    let ttl = settings.number("giscus_refresh_hours").max(0) * 3600;
+) -> anyhow::Result<BTreeMap<String, Value>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT term,counts FROM giscus_counts WHERE term IN (SELECT value FROM json_each(?))",
+    )
+    .bind(json!(terms).to_string())
+    .fetch_all(&app.db)
+    .await?;
     let mut counts = BTreeMap::new();
-    let mut stale: Vec<String> = Vec::new();
-    if ttl > 0 {
-        let now = chrono::Utc::now().timestamp();
-        for term in terms {
-            let row: Option<(String, String)> =
-                sqlx::query_as("SELECT counts,fetched_at FROM giscus_counts WHERE term=?")
-                    .bind(term)
-                    .fetch_optional(&app.db)
-                    .await?;
-            let fresh = row
-                .as_ref()
-                .and_then(|(_, fetched)| chrono::DateTime::parse_from_rfc3339(fetched).ok())
-                .map(|fetched| now - fetched.timestamp() < ttl)
-                .unwrap_or(false);
-            if fresh && let Some(value) = serde_json::from_str(&row.unwrap().0).ok() {
-                counts.insert(term.clone(), value);
-            } else {
-                stale.push(term.clone());
-            }
-        }
-    } else {
-        stale = terms.to_vec();
+    for (term, value) in rows {
+        counts.insert(term, serde_json::from_str(&value)?);
     }
-    if stale.is_empty() {
-        return Ok(counts);
-    }
-    let fetched = giscus_counts(&app.network, &repo_of(&settings), &stale, stop).await?;
-    let now = app.config.now();
-    let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
-    for term in &stale {
-        if let Some(value) = fetched.get(term) {
-            sqlx::query("INSERT INTO giscus_counts(term,counts,fetched_at) VALUES(?,?,?) ON CONFLICT(term) DO UPDATE SET counts=excluded.counts,fetched_at=excluded.fetched_at")
-                .bind(term)
-                .bind(value.to_string())
-                .bind(&now)
-                .execute(&mut *tx)
-                .await?;
-            counts.insert(term.clone(), value.clone());
-        }
-    }
-    tx.commit().await?;
     Ok(counts)
 }
 
-fn repo_of(settings: &Settings) -> String {
-    settings.get("giscus_repo").to_owned()
+pub fn sync_available(settings: &Settings) -> bool {
+    settings.get("comment_provider") == "giscus"
+        && ["giscus_repo", "giscus_repo_id", "giscus_category_id"]
+            .iter()
+            .all(|key| !settings.get(key).is_empty())
+}
+
+pub async fn sync(app: &App, ctx: &crate::tasks::Context) -> anyhow::Result<Value> {
+    let settings = Settings::load(app).await?;
+    if !sync_available(&settings) {
+        anyhow::bail!("请先配置支持同步的第三方评论服务");
+    }
+    let terms: Vec<String> = sqlx::query_scalar(
+        "SELECT 'post:'||id FROM posts UNION ALL SELECT 'article:'||id FROM articles WHERE draft=0",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    ctx.progress("同步 giscus 评论计数", 0, Some(terms.len() as i64))
+        .await?;
+    let fetched =
+        giscus_counts(&app.network, settings.get("giscus_repo"), &terms, &ctx.stop).await?;
+    ctx.check()?;
+    let now = app.config.now();
+    let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
+    for (term, value) in &fetched {
+        sqlx::query("INSERT INTO giscus_counts(term,counts,fetched_at) VALUES(?,?,?) ON CONFLICT(term) DO UPDATE SET counts=excluded.counts,fetched_at=excluded.fetched_at")
+            .bind(term)
+            .bind(value.to_string())
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+    }
+    ctx.check()?;
+    tx.commit().await?;
+    ctx.progress(
+        "评论计数已同步",
+        fetched.len() as i64,
+        Some(terms.len() as i64),
+    )
+    .await?;
+    Ok(json!({"provider":"giscus","synced":fetched.len()}))
 }
 
 #[cfg(test)]
@@ -771,7 +772,7 @@ mod cache_tests {
     use std::sync::{Arc, Mutex};
 
     #[tokio::test]
-    async fn giscus_cache_reuses_fresh_rows_and_refetches_stale() {
+    async fn manual_sync_refreshes_counts_and_preserves_them_on_failure() {
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");
         let fixture = Arc::new(Mutex::new(network::TestResponses::default()));
@@ -793,7 +794,8 @@ mod cache_tests {
         for (key, value) in [
             ("comment_provider", "giscus"),
             ("giscus_repo", "owner/repo"),
-            ("giscus_refresh_hours", "24"),
+            ("giscus_repo_id", "R_test"),
+            ("giscus_category_id", "DIC_test"),
         ] {
             sqlx::query("INSERT INTO settings VALUES(?,?)")
                 .bind(key)
@@ -802,35 +804,74 @@ mod cache_tests {
                 .await
                 .unwrap();
         }
-        fixture.lock().unwrap().responses.insert(
-            "https://giscus.app/api/discussions?repo=owner%2Frepo&term=post%3A1&strict=true&first=50&after="
-                .into(),
-            br#"{"discussion":{"totalCommentCount":1,"totalReplyCount":0,"reactions":{"HEART":{"count":2}},"pageInfo":{"hasNextPage":false}}}"#
-                .to_vec(),
-        );
-        let terms = vec!["post:1".to_owned()];
-        let stop = CancellationToken::new();
-        let first = giscus_counts_cached(&app, &terms, &stop).await.unwrap();
+        sqlx::query(
+            "INSERT INTO posts(content,created_at,updated_at) VALUES('post','2026','2026')",
+        )
+        .execute(&app.db)
+        .await
+        .unwrap();
+        for draft in [0, 1] {
+            sqlx::query("INSERT INTO articles(title,content,draft,created_at,updated_at) VALUES('article','body',?,'2026','2026')").bind(draft).execute(&app.db).await.unwrap();
+        }
+        let address = |term: &str| {
+            url::Url::parse_with_params(
+                "https://giscus.app/api/discussions",
+                &[
+                    ("repo", "owner/repo"),
+                    ("term", term),
+                    ("strict", "true"),
+                    ("first", "50"),
+                    ("after", ""),
+                ],
+            )
+            .unwrap()
+            .to_string()
+        };
+        for term in ["post:1", "article:1"] {
+            fixture.lock().unwrap().responses.insert(address(term),
+                br#"{"discussion":{"totalCommentCount":1,"totalReplyCount":0,"reactions":{"HEART":{"count":2}},"pageInfo":{"hasNextPage":false}}}"#.to_vec());
+        }
+        let terms = vec!["post:1".to_owned(), "article:1".to_owned()];
+        let id = tasks::submit(&app.tasks, &tasks::Task::CommentSync {})
+            .await
+            .unwrap();
+        sqlx::query("UPDATE jobs SET state='running' WHERE id=?")
+            .bind(id)
+            .execute(&app.tasks)
+            .await
+            .unwrap();
+        let ctx = tasks::Context {
+            id,
+            pool: app.tasks.clone(),
+            directory: root.path().join("sync"),
+            stop: CancellationToken::new(),
+        };
+        assert!(giscus_counts_cached(&app, &terms).await.unwrap().is_empty());
+        assert!(fixture.lock().unwrap().requests.is_empty());
+        assert_eq!(sync(&app, &ctx).await.unwrap()["synced"], 2);
+        let first = giscus_counts_cached(&app, &terms).await.unwrap();
         assert_eq!(first["post:1"], json!({"comments":1,"likes":2}));
-        assert_eq!(fixture.lock().unwrap().requests.len(), 1);
-        // TTL 内第二次查询直接复用缓存，不发请求
-        let second = giscus_counts_cached(&app, &terms, &stop).await.unwrap();
-        assert_eq!(second["post:1"], json!({"comments":1,"likes":2}));
-        assert_eq!(fixture.lock().unwrap().requests.len(), 1);
-        // 过期后重新查询
-        sqlx::query("UPDATE giscus_counts SET fetched_at='2020-01-01T00:00:00+00:00'")
-            .execute(&app.db)
-            .await
-            .unwrap();
-        let third = giscus_counts_cached(&app, &terms, &stop).await.unwrap();
-        assert_eq!(third["post:1"], json!({"comments":1,"likes":2}));
         assert_eq!(fixture.lock().unwrap().requests.len(), 2);
-        // 间隔为 0：始终查询
-        sqlx::query("UPDATE settings SET value='0' WHERE key='giscus_refresh_hours'")
-            .execute(&app.db)
-            .await
-            .unwrap();
-        giscus_counts_cached(&app, &terms, &stop).await.unwrap();
-        assert_eq!(fixture.lock().unwrap().requests.len(), 3);
+        fixture.lock().unwrap().responses.insert(address("post:1"),
+            br#"{"discussion":{"totalCommentCount":3,"totalReplyCount":1,"reactions":{"HEART":{"count":5}},"pageInfo":{"hasNextPage":false}}}"#.to_vec());
+        sync(&app, &ctx).await.unwrap();
+        let updated = giscus_counts_cached(&app, &terms).await.unwrap();
+        assert_eq!(updated["post:1"], json!({"comments":4,"likes":5}));
+        assert_eq!(fixture.lock().unwrap().requests.len(), 4);
+        fixture
+            .lock()
+            .unwrap()
+            .responses
+            .insert(address("article:1"), b"upstream unavailable".to_vec());
+        fixture
+            .lock()
+            .unwrap()
+            .statuses
+            .insert(address("article:1"), 503);
+        assert!(sync(&app, &ctx).await.is_err());
+        assert_eq!(giscus_counts_cached(&app, &terms).await.unwrap(), updated);
+        ctx.stop.cancel();
+        assert!(sync(&app, &ctx).await.is_err());
+        assert_eq!(giscus_counts_cached(&app, &terms).await.unwrap(), updated);
     }
 }

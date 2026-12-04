@@ -126,7 +126,9 @@ async fn load(
         .query()
         .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("action=")))
         .unwrap_or("state");
-    if method == axum::http::Method::GET && action == "state" {
+    if method == axum::http::Method::GET
+        && (uri.path() == "/api/v1/state" || (uri.path() == "/api" && action == "state"))
+    {
         let (session, cookie) = create(app, None, None).await?;
         return Ok((session, Some(cookie)));
     }
@@ -165,8 +167,6 @@ pub async fn authenticate(
         if !(2..=40).contains(&name.chars().count()) || password.len() < 10 {
             return Err(Error::invalid("用户名需 2–40 字，密码需 10–200 位"));
         }
-    } else {
-        rate_limit(&app.db, "login", &identity, 5, 900).await?;
     }
     let permit = app
         .password_slots
@@ -194,25 +194,16 @@ pub async fn authenticate(
         }
         1
     } else {
-        let row: Option<(i64, String)> =
-            sqlx::query_as("SELECT id,password FROM users WHERE name=?")
-                .bind(&name)
-                .fetch_optional(&app.db)
-                .await?;
-        let hash = row.as_ref().map(|(_, hash)| hash.clone());
-        let valid = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            hash.is_some_and(|hash| verify_password(&password, &hash))
-        })
-        .await
-        .map_err(|e| Error::Internal(e.to_string()))?;
-        if !valid {
-            return Err(Error::Http(
-                StatusCode::UNAUTHORIZED,
-                "用户名或密码不正确".into(),
-            ));
-        }
-        row.expect("verified user").0
+        drop(permit);
+        verify_credentials(
+            app,
+            peer,
+            Credentials {
+                username: name.clone(),
+                password,
+            },
+        )
+        .await?
     };
     sqlx::query("DELETE FROM rate_limits WHERE scope='login' AND identity=?")
         .bind(identity)
@@ -228,6 +219,43 @@ pub async fn authenticate(
         axum::Json(serde_json::json!({"ok":true})),
     )
         .into_response())
+}
+pub async fn verify_credentials(app: &App, peer: IpAddr, input: Credentials) -> Result<i64> {
+    let name = input.username.trim().to_owned();
+    let password = input.password;
+    if password.len() > 200 {
+        return Err(Error::invalid("密码过长"));
+    }
+    let identity = digest(&format!("{peer}|{name}"));
+    rate_limit(&app.db, "login", &identity, 5, 900).await?;
+    let permit = app
+        .password_slots
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|error| Error::Internal(error.to_string()))?;
+    let row: Option<(i64, String)> = sqlx::query_as("SELECT id,password FROM users WHERE name=?")
+        .bind(&name)
+        .fetch_optional(&app.db)
+        .await?;
+    let hash = row.as_ref().map(|(_, hash)| hash.clone());
+    let valid = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        hash.is_some_and(|hash| verify_password(&password, &hash))
+    })
+    .await
+    .map_err(|e| Error::Internal(e.to_string()))?;
+    if !valid {
+        return Err(Error::Http(
+            StatusCode::UNAUTHORIZED,
+            "用户名或密码不正确".into(),
+        ));
+    }
+    sqlx::query("DELETE FROM rate_limits WHERE scope='login' AND identity=?")
+        .bind(identity)
+        .execute(&app.db)
+        .await?;
+    Ok(row.expect("verified user").0)
 }
 pub async fn logout(app: &App, session: &Session) -> Result<Response> {
     sqlx::query("DELETE FROM sessions WHERE id=?")

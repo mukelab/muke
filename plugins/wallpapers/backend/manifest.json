@@ -57,5 +57,38 @@
       "default": 24
     }
   ],
-  "post_images_full": true
+  "post_images_full": true,
+  "native": {
+    "version": 1,
+    "pages": [
+      {
+        "id": "gallery",
+        "title": "壁纸",
+        "collection": "items",
+        "title_field": "name",
+        "subtitle_field": "path",
+        "image_template": "/image?file={path}&thumb=1",
+        "actions": [
+          {
+            "title": "上传壁纸",
+            "values": {
+              "op": "upload"
+            },
+            "upload": true,
+            "fields": []
+          },
+          {
+            "title": "删除壁纸",
+            "confirm": true,
+            "values": {
+              "op": "delete"
+            },
+            "bindings": {
+              "wall_id": "id"
+            }
+          }
+        ]
+      }
+    ]
+  }
 }

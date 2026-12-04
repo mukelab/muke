@@ -38,6 +38,7 @@ pub enum Task {
         source_kind: String,
         source: String,
     },
+    CommentSync {},
     Export {},
     Deploy {},
     Backup {},
@@ -49,6 +50,7 @@ impl Task {
             Self::PluginSync { .. } => "plugin_sync",
             Self::PluginInstall { .. } => "plugin_install",
             Self::PluginDiscover { .. } => "plugin_discover",
+            Self::CommentSync {} => "comment_sync",
             Self::Export { .. } => "export",
             Self::Deploy { .. } => "deploy",
             Self::Backup { .. } => "backup",
@@ -59,6 +61,7 @@ impl Task {
             Self::Image { source } => format!("image:{source}"),
             Self::PluginSync { plugin, .. } => format!("plugin:{plugin}"),
             Self::PluginInstall { .. } | Self::PluginDiscover { .. } => "plugin_install".into(),
+            Self::CommentSync {} => "comments".into(),
             // 导出与部署共写同一产物目录，必须串行
             Self::Export { .. } | Self::Deploy { .. } => "export".into(),
             Self::Backup { .. } => "backup".into(),
@@ -115,6 +118,8 @@ pub async fn open(directory: &Path) -> Result<SqlitePool> {
     )
     .execute(&mut *tx)
     .await?;
+    sqlx::query("CREATE TABLE IF NOT EXISTS event_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT,resource_id TEXT NOT NULL,operation TEXT NOT NULL)").execute(&mut *tx).await?;
+    sqlx::query("CREATE TRIGGER IF NOT EXISTS task_events AFTER UPDATE OF state ON jobs WHEN OLD.state<>NEW.state AND NEW.kind<>'image' AND NEW.state IN ('succeeded','failed','cancelled','interrupted') BEGIN INSERT INTO event_outbox(resource_id,operation) VALUES(CAST(NEW.id AS TEXT),NEW.state); END").execute(&mut *tx).await?;
     tx.commit().await?;
     connection.close().await?;
     Ok(sqlx::sqlite::SqlitePoolOptions::new()
@@ -319,6 +324,7 @@ async fn execute(
             Task::PluginSync{plugin,params}=>crate::plugins::run(app,&ctx,&plugin,params).await,
             Task::PluginInstall{source_kind,source,path}=>crate::plugins::install::run(app,&ctx,&source_kind,&source,&path).await,
             Task::PluginDiscover{source_kind,source}=>crate::plugins::install::discover(&ctx,&source_kind,&source).await,
+            Task::CommentSync{}=>crate::comments::sync(app,&ctx).await,
             Task::Export{}=>crate::export::site::export(app,&app.config.frontend,&app.config.export_dir,&ctx).await,
             Task::Deploy{}=>crate::deploy::run(app,&ctx).await,
             Task::Backup{}=>crate::backup::run(app,&ctx).await,

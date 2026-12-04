@@ -448,24 +448,27 @@ impl Plugin for Wallpapers {
                 } else {
                     format!("收了 {} 张新壁纸", batch.len())
                 };
-                let source_key = format!("wall-scan:{}", crate::auth::digest(&references.join(",")));
+                let source_key =
+                    format!("wall-scan:{}", crate::auth::digest(&references.join(",")));
                 added += sqlx::query("INSERT INTO posts(content,images,created_at,updated_at,source,source_key) SELECT ?,?,?,?,'wallpapers',? WHERE NOT EXISTS(SELECT 1 FROM posts WHERE source='wallpapers' AND source_key=?)")
                     .bind(content).bind(json!(references).to_string()).bind(&date).bind(&date).bind(&source_key).bind(&source_key).execute(&mut *tx).await?.rows_affected();
             }
         }
         if !template.is_empty() {
-            sqlx::query("UPDATE wallpapers SET post_id=1 WHERE id IN (SELECT value FROM json_each(?))")
-                .bind(json!(fresh.iter().map(|wall| &wall.id).collect::<Vec<_>>()).to_string())
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(
+                "UPDATE wallpapers SET post_id=1 WHERE id IN (SELECT value FROM json_each(?))",
+            )
+            .bind(json!(fresh.iter().map(|wall| &wall.id).collect::<Vec<_>>()).to_string())
+            .execute(&mut *tx)
+            .await?;
             sqlx::query("INSERT INTO settings(key,value) VALUES('plugin:wallpapers:backfilled','1') ON CONFLICT(key) DO NOTHING").execute(&mut *tx).await?;
         }
         ctx.check()?;
         tx.commit().await?;
-        if added > 0 {
-            if let Err(error) = crate::deploy::touch(app).await {
-                tracing::warn!(%error, "自动部署触碰失败");
-            }
+        if added > 0
+            && let Err(error) = crate::deploy::touch(app).await
+        {
+            tracing::warn!(%error, "自动部署触碰失败");
         }
         let names: HashSet<String> = walls
             .iter()

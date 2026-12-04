@@ -348,6 +348,7 @@ async fn state(app: &App, session: &Session) -> Result<Value> {
     state["admin"] = json!(session.user.is_some());
     state["csrf"] = json!(session.csrf);
     if session.user.is_some() {
+        state["capabilities"]["comment_sync"] = json!(crate::comments::sync_available(&settings));
         state["version"] = json!(env!("CARGO_PKG_VERSION"));
         state["netlify"] = json!({"site":settings.get("netlify_site"),"has_token":!settings.get("netlify_token").is_empty(),"auto_deploy":settings.enabled("auto_deploy"),"auto_deploy_debounce":settings.number("auto_deploy_debounce")});
         state["comment_settings"] = json!({"smtp_host":settings.get("smtp_host"),"smtp_port":settings.number("smtp_port"),"smtp_user":settings.get("smtp_user"),"notify_email":settings.get("notify_email"),"akismet_key":settings.get("akismet_key")});

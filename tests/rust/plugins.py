@@ -103,7 +103,8 @@ def main():
             status,result=admin.call('plugin-admin',{'id':'rss','op':'add','url':'http://127.0.0.1/feed'})
             assert status==200,result
             fid=result['id'];task=result['task_id'];assert done(task)['state']=='succeeded',job(task)
-            rows=guest.call('plugin-data',id='rss')[1]['data'];assert rows['total']==1,rows
+            response=guest.call('plugin-data',id='rss');assert response[0]==200,response
+            rows=response[1]['data'];assert rows['total']==1,rows
             post=rows['posts'][0];assert post['source_key']=='rss:'+fid+':'+hashlib.sha1(b'/feed-new').hexdigest()[:16]
             assert 'url' not in rows['feeds'][0] and 'last_error' not in rows['feeds'][0]
             assert guest.call('posts')[1]['total']==0

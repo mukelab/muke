@@ -1,3 +1,4 @@
+import { settingGroups } from '../lib/api-contract.js';
 import { store } from '../lib/store.js';
 import { api, apiGet, morePosts } from '../lib/api.js';
 import { beginView, onViewLeave } from '../lib/lifecycle.js';
@@ -13,31 +14,7 @@ import { pluginInstallHTML, bindPluginInstall } from './plugin-install.js';
 
 export function optionsFormHTML() {
  return `<form id="options-form" class="panel options-panel"><span class="eyebrow">SITE OPTIONS</span><h2>站点参数</h2><p class="small-label">保存即生效；未改动的项沿用配置文件默认值。</p>${
- [
-  ['站点文案', [
-   ['site_tagline','站点标语','text','浏览器标题后缀'],
-   ['site_description','站点简介','text','搜索引擎摘要'],
-   ['site_subtitle','侧栏副标题','text',''],
-   ['locale','界面语言','text','如 zh-CN / en-US'],
-  ]],
-  ['日期与阅读', [
-   ['date_format','阅读页日期格式','text','格式示例：Y-m-d H:i'],
-   ['date_format_short','列表日期格式','text',''],
-   ['feed_time_style','动态时间显示','select','', [['','中文时间（默认）'],['compact','紧凑数字 11-22 13:19'],['ago','相对时间 x 分钟前'],['date','只显示日期'],['none','不显示']]],
-   ['reading_chars_per_minute','阅读速度（字/分钟）','number','估算阅读时长用'],
-  ]],
-  ['内容限额', [
-   ['post_max_chars','动态字数上限','number',''],
-   ['post_max_images','动态图片上限','number',''],
-   ['upload_max_mb','单图体积上限（MB）','number',''],
-   ['article_max_bytes','文章正文上限（字节）','number',''],
-  ]],
-  ['图片处理', [
-   ['thumb_size','缩略图尺寸','number','长边像素'],
-   ['thumb_quality','缩略图质量','number','1–100'],
-   ['avatar_size','头像尺寸','number','正方形像素'],
-  ]],
- ].map(([group, fields]) => `<div class="option-group"><h4>${group}</h4><div class="options-grid">${fields.map(([k, label, type, hint, options]) => options ? `<label>${label}<select name="${k}">${options.map(([v, l]) => `<option value="${v}" ${(store.state.options?.[k] ?? '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : `<label>${label}<input name="${k}" type="${type}" value="${esc(String(store.state.options?.[k] ?? ''))}" placeholder="${hint}"></label>`).join('')}</div></div>`).join('')
+ settingGroups.map(([group, fields]) => `<div class="option-group"><h4>${group}</h4><div class="options-grid">${fields.map(([k, label, type, hint, options]) => options ? `<label>${label}<select name="${k}">${options.map(([v, l]) => `<option value="${v}" ${(store.state.options?.[k] ?? '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : `<label>${label}<input name="${k}" type="${type}" value="${esc(String(store.state.options?.[k] ?? ''))}" placeholder="${hint}"></label>`).join('')}</div></div>`).join('')
 }<button class="secondary" type="submit">保存站点参数</button></form>`;
 }
 
@@ -89,7 +66,6 @@ export function adminSectionHTML() {
      ${field('giscus_repo', 'GitHub 仓库（data-repo）', inp('giscus_repo', 'text', opts.giscus_repo, 'placeholder="所有者/仓库名"'))}
      ${field('giscus_repo_id', '仓库 ID（data-repo-id）', inp('giscus_repo_id', 'text', opts.giscus_repo_id, 'placeholder="R_…"'))}
      ${field('giscus_category_id', '分类 ID（data-category-id）', inp('giscus_category_id', 'text', opts.giscus_category_id, 'placeholder="DIC_…"'))}
-     ${field('giscus_refresh_hours', '计数刷新间隔（小时，0 = 每次导出都查询）', inp('giscus_refresh_hours', 'number', opts.giscus_refresh_hours ?? 24, 'min="0" max="720"'))}
     </div><p class="small-label">文章和动态分别关联独立讨论；原生评论的审核、频控、邮件及反垃圾设置不作用于 giscus。</p></div>
     <div class="option-group embed-group${thirdParty ? '' : ' hidden'}"><h4>第三方嵌入</h4><div class="options-grid">
      ${field('comment_embed_url', '嵌入地址', inp('comment_embed_url', 'text', opts.comment_embed_url, `placeholder="${embedHints[provider] || '见各系统文档'}"`))}
@@ -114,7 +90,7 @@ export function adminSectionHTML() {
   })();
   return `<div class="top-tabs" role="group" aria-label="评论管理与设置">${[['list', '评论管理'], ['settings', '评论设置']].map(([key, label]) => `<button type="button" class="tab${store.commentsTab === key ? ' selected' : ''}" data-comments-tab="${key}" aria-pressed="${store.commentsTab === key}">${label}</button>`).join('')}</div><div data-comments-panel="list" ${store.commentsTab === 'list' ? '' : 'hidden'}>${listPanel}</div><div data-comments-panel="settings" ${store.commentsTab === 'settings' ? '' : 'hidden'}>${settingsPanel}</div>`;
  }
- if (store.adminTab === 'publish') return `<div class="settings-cols"><div class="settings-left"><div class="panel export-panel"><span class="eyebrow">STATIC EXPORT</span><h2>生成静态站点</h2><p>导出纯静态 HTML，包含已加载动态、文章及插件内容；已审评论烘焙为只读。</p><div class="dialog-actions left"><button id="export-site" class="primary">${icon('download')}生成静态站点</button><button id="download-static" class="secondary" type="button">下载站点包 (zip)</button></div><p id="export-status" class="export-status" role="status">导出目录：项目内的 dist/；下载打包最近一次生成结果</p></div></div><div><div class="panel netlify-panel"><span class="eyebrow">ONE CLICK TO NETLIFY</span><h2>一键部署</h2>${store.state.netlify?.has_token ? `<p class="small-label">已绑定站点 ${esc(store.state.netlify?.site || '')}</p>` : '<p class="small-label">先保存访问令牌和站点 ID，之后点一下即可自动导出并上传。</p>'}<button id="deploy-site" class="primary">部署到 Netlify ${icon('arrow')}</button><button id="cancel-deploy" class="secondary" type="button" hidden>取消部署</button><button id="netlify-toggle" class="text-link" type="button" aria-expanded="false">${store.state.netlify?.has_token ? '修改配置' : '配置凭据'}</button><form id="auto-deploy-form"><label class="auto-deploy-check"><input type="checkbox" name="auto_deploy" ${store.state.netlify?.auto_deploy ? 'checked' : ''}>发布新动态后自动部署（默认关闭）</label><label>防抖等待（分钟）<input name="auto_deploy_debounce" type="number" min="1" max="1440" value="${store.state.netlify?.auto_deploy_debounce ?? 10}"></label><p class="small-label">静默指定分钟无新动态才执行，期间再发动态会顺延计时；仅手动发布的动态触发。</p><button class="secondary" type="submit">保存自动部署设置</button></form><div id="netlify-form-wrap" ${store.state.netlify?.has_token ? 'hidden' : ''}><form id="netlify-form"><label>访问令牌<input name="token" type="password" autocomplete="off" placeholder="${store.state.netlify?.has_token ? '已保存，留空则保持不变' : 'Netlify Access Token'}"></label><label>站点 ID<input name="site" value="${esc(store.state.netlify?.site || '')}" placeholder="例如 my-site-1234 或站点 UUID"></label><button class="secondary" type="submit">保存设置</button></form></div><p id="netlify-status" class="export-status" role="status">${store.state.netlify?.has_token ? '点击上方按钮：后台任务自动导出并上传，可离开页面。' : ''}</p><div id="deploy-progress" class="deploy-bar" hidden><i></i></div></div></div></div>`;
+ if (store.adminTab === 'publish') return `<div class="settings-cols"><div class="settings-left"><div class="panel export-panel"><span class="eyebrow">STATIC EXPORT</span><h2>生成静态站点</h2><p>导出纯静态 HTML，包含已加载动态、文章及插件内容；已审评论烘焙为只读。</p><div class="dialog-actions left"><button id="export-site" class="primary">${icon('download')}生成静态站点</button><button id="download-static" class="secondary" type="button">下载站点包 (zip)</button></div><p id="export-status" class="export-status" role="status">导出目录：项目内的 dist/；下载打包最近一次生成结果</p></div></div><div><div class="panel netlify-panel"><span class="eyebrow">ONE CLICK TO NETLIFY</span><h2>一键部署</h2>${store.state.netlify?.has_token ? `<p class="small-label">已绑定站点 ${esc(store.state.netlify?.site || '')}</p>` : '<p class="small-label">先保存访问令牌和站点 ID，之后点一下即可自动导出并上传。</p>'}<button id="deploy-site" class="primary">部署到 Netlify ${icon('arrow')}</button>${store.state.capabilities?.comment_sync ? '<button id="sync-comments" class="text-link" type="button" title="更新第三方评论与点赞计数，下次部署时使用">同步评论</button>' : ''}<button id="cancel-deploy" class="secondary" type="button" hidden>取消部署</button><button id="netlify-toggle" class="text-link" type="button" aria-expanded="false">${store.state.netlify?.has_token ? '修改配置' : '配置凭据'}</button><form id="auto-deploy-form"><label class="auto-deploy-check"><input type="checkbox" name="auto_deploy" ${store.state.netlify?.auto_deploy ? 'checked' : ''}>发布新动态后自动部署（默认关闭）</label><label>防抖等待（分钟）<input name="auto_deploy_debounce" type="number" min="1" max="1440" value="${store.state.netlify?.auto_deploy_debounce ?? 10}"></label><p class="small-label">静默指定分钟无新动态才执行，期间再发动态会顺延计时；仅手动发布的动态触发。</p><button class="secondary" type="submit">保存自动部署设置</button></form><div id="netlify-form-wrap" ${store.state.netlify?.has_token ? 'hidden' : ''}><form id="netlify-form"><label>访问令牌<input name="token" type="password" autocomplete="off" placeholder="${store.state.netlify?.has_token ? '已保存，留空则保持不变' : 'Netlify Access Token'}"></label><label>站点 ID<input name="site" value="${esc(store.state.netlify?.site || '')}" placeholder="例如 my-site-1234 或站点 UUID"></label><button class="secondary" type="submit">保存设置</button></form></div><p id="netlify-status" class="export-status" role="status">${store.state.netlify?.has_token ? '点击上方按钮：后台任务自动导出并上传，可离开页面。' : ''}</p><div id="deploy-progress" class="deploy-bar" hidden><i></i></div>${store.state.capabilities?.comment_sync ? '<p id="comment-sync-status" class="small-label" role="status">评论计数单独同步，部署时使用已保存的结果。</p>' : ''}</div></div></div>`;
  if (store.adminTab === 'options') return optionsFormHTML();
  if (store.adminTab === 'plugins') {
   if (store.pluginsAdmin === null) return '<p class="panel">正在读取插件…</p>';
@@ -485,6 +461,29 @@ export function bindAdminSection() {
   if (embedInput) embedInput.placeholder = hints[v] || '';
  };
  const deployBtn = document.querySelector('#deploy-site');
+ const syncComments = document.querySelector('#sync-comments');
+ if (syncComments) {
+  const status = document.querySelector('#comment-sync-status');
+  let starting = false, taskId = null, latestJobs = [];
+  const events = new EventSource('/api/tasks/events');
+  const renderSync = () => {
+   if (starting) return;
+   const job = latestJobs.find(job => taskId ? job.id === taskId : job.kind === 'comment_sync');
+   if (!job) return;
+   const active = ['queued', 'running'].includes(job.state);
+   syncComments.disabled = active;
+   status.textContent = active ? `评论同步 #${job.id}：${job.state === 'queued' ? '排队中' : (job.phase || '同步中')}…` : job.state === 'succeeded' ? `已更新 ${job.result.synced} 条内容的评论计数，下次部署时生效。` : `评论同步${job.state === 'cancelled' ? '已取消' : '失败'}：${job.error || '请在任务页查看详情'}`;
+   if (!active) taskId = null;
+  };
+  events.addEventListener('tasks', event => { latestJobs = JSON.parse(event.data).jobs; renderSync(); });
+  syncComments.onclick = async () => {
+   starting = true; syncComments.disabled = true; status.textContent = '正在提交评论同步任务…';
+   try { const result = await api('sync-comments', {}); taskId = result.task_id; status.textContent = `评论同步任务 #${taskId} 已排队，可在任务页查看进度。`; starting = false; renderSync(); }
+   catch (error) { status.textContent = error.message; syncComments.disabled = false; }
+   finally { starting = false; }
+  };
+  onViewLeave(() => events.close());
+ }
  const dlBtn = document.querySelector('#download-static');
  const netlifyToggle = document.querySelector('#netlify-toggle');
  if (netlifyToggle) netlifyToggle.onclick = () => {

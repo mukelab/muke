@@ -3,7 +3,7 @@ import { esc, toast } from '../lib/ui.js';
 import { onViewLeave } from '../lib/lifecycle.js';
 
 const states = {queued:'排队中',running:'执行中',succeeded:'已完成',failed:'失败',cancelled:'已取消',interrupted:'上次执行中断'};
-const kinds = {image:'图片处理',plugin_sync:'插件同步',plugin_install:'插件安装',plugin_discover:'仓库扫描',export:'静态导出',deploy:'Netlify 部署',backup:'完整备份'};
+const kinds = {image:'图片处理',plugin_sync:'插件同步',plugin_install:'插件安装',plugin_discover:'仓库扫描',comment_sync:'评论同步',export:'静态导出',deploy:'Netlify 部署',backup:'完整备份'};
 const time = value => value ? new Date(value * 1000).toLocaleString('zh-CN', {hourCycle:'h23'}) : '暂无';
 const withinThreeDays = job => {
  const stamp = Date.parse((job.finished_at || job.started_at || job.created_at || '').replace(' ', 'T'));

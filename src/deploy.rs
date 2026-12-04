@@ -577,6 +577,19 @@ mod tests {
         let fixture = Arc::new(Mutex::new(network::TestResponses::default()));
         let app = app(root.path(), fixture.clone()).await;
         seeded(&app).await;
+        for (key, value) in [
+            ("comment_provider", "giscus"),
+            ("giscus_repo", "owner/repo"),
+            ("giscus_repo_id", "R_test"),
+            ("giscus_category_id", "DIC_test"),
+        ] {
+            sqlx::query("INSERT INTO settings(key,value) VALUES(?,?)")
+                .bind(key)
+                .bind(value)
+                .execute(&app.db)
+                .await
+                .unwrap();
+        }
         sqlx::query("INSERT INTO posts(content,source,images,meta,created_at,updated_at) VALUES('动态','','[]','{}','2026-11-26T08:00:00+08:00','2026-11-26T08:00:00+08:00')")
             .execute(&app.db)
             .await
@@ -622,6 +635,14 @@ mod tests {
         assert_eq!(job["state"], "succeeded");
         assert_eq!(job["result"]["url"], "https://muke-test.netlify.app");
         assert_eq!(job["result"]["posts"], 1);
+        assert!(
+            fixture
+                .lock()
+                .unwrap()
+                .requests
+                .iter()
+                .all(|(url, _)| !url.contains("giscus.app"))
+        );
         assert!(app.config.export_dir.join("index.html").is_file());
         stop.cancel();
         runner.await.unwrap().unwrap();

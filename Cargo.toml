@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 async-stream = "0.3"
+ece = "2.4"
 async-trait = "0.1"
 curl = { version = "0.4", features = ["static-curl", "static-ssl"] }
 roxmltree = "0.21"

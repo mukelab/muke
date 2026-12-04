@@ -53,7 +53,7 @@ pub async fn build(
                     .map(|post| format!("post:{}", post["id"])),
             );
         }
-        crate::comments::giscus_counts_cached(app, &terms, stop).await?
+        crate::comments::giscus_counts_cached(app, &terms).await?
     } else {
         BTreeMap::new()
     };
@@ -285,23 +285,8 @@ mod tests {
         assert!(app.content_lock.try_write().is_ok());
     }
 
-    fn giscus_address(term: &str) -> String {
-        url::Url::parse_with_params(
-            "https://giscus.app/api/discussions",
-            &[
-                ("repo", "owner/repo"),
-                ("term", term),
-                ("strict", "true"),
-                ("first", "50"),
-                ("after", ""),
-            ],
-        )
-        .unwrap()
-        .to_string()
-    }
-
     #[tokio::test]
-    async fn giscus_counts_are_fetched_and_attached_to_exported_items() {
+    async fn export_uses_saved_giscus_counts_without_contacting_the_service() {
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");
         let fixture = Arc::new(std::sync::Mutex::new(network::TestResponses::default()));
@@ -340,24 +325,13 @@ mod tests {
                 .await
                 .unwrap();
         }
-        for (term, body) in [
-            (
-                "post:1",
-                r#"{"discussion":{"totalCommentCount":2,"totalReplyCount":1,"reactions":{"HEART":{"count":4}},"pageInfo":{"hasNextPage":false}}}"#,
-            ),
-            ("post:2", r#"{"error":"Discussion not found"}"#),
-            (
-                "article:1",
-                r#"{"discussion":{"totalCommentCount":6,"totalReplyCount":3,"reactions":{"HEART":{"count":9}},"pageInfo":{"hasNextPage":false}}}"#,
-            ),
+        for (term, counts) in [
+            ("post:1", json!({"comments":3,"likes":4})),
+            ("post:2", json!({"comments":0,"likes":0})),
+            ("article:1", json!({"comments":9,"likes":9})),
         ] {
-            let mut responses = fixture.lock().unwrap();
-            if term == "post:2" {
-                responses.statuses.insert(giscus_address(term), 404);
-            }
-            responses
-                .responses
-                .insert(giscus_address(term), body.as_bytes().to_vec());
+            sqlx::query("INSERT INTO giscus_counts(term,counts,fetched_at) VALUES(?,?,'2020-01-01T00:00:00+00:00')")
+                .bind(term).bind(counts.to_string()).execute(&app.db).await.unwrap();
         }
         for source in ["", "rss"] {
             sqlx::query("INSERT INTO posts(content,source,images,meta,created_at,updated_at) VALUES('post',?,'[]','{}','2026','2026')")
@@ -415,15 +389,20 @@ mod tests {
             written["plugins"]["rss"]["posts"][0]["giscus_counts"],
             json!({"comments":0,"likes":0})
         );
+        assert!(fixture.lock().unwrap().requests.is_empty());
+        sqlx::query("DELETE FROM giscus_counts")
+            .execute(&app.db)
+            .await
+            .unwrap();
+        let empty = Artifact::new(&root.path().join("uncached")).unwrap();
+        let snapshot = snapshot::capture(&app, &stop).await.unwrap();
+        let output = build(&app, snapshot, empty.path(), &stop).await.unwrap();
+        assert!(output.content["posts"][0].get("giscus_counts").is_none());
         assert!(
-            fixture
-                .lock()
-                .unwrap()
-                .requests
-                .iter()
-                .filter(|(url, _)| url.contains("giscus.app"))
-                .count()
-                == 3
+            output.articles["articles"][0]
+                .get("giscus_counts")
+                .is_none()
         );
+        assert!(fixture.lock().unwrap().requests.is_empty());
     }
 }

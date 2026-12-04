@@ -143,7 +143,11 @@ pub async fn post(
     if !matches!(action, "setup" | "login" | "logout" | "comment" | "like") {
         session.require_admin()?;
     }
-    let input = Input::read(request, &app, action).await?;
+    let parameters = request.extensions().get::<crate::v1::Parameters>().cloned();
+    let mut input = Input::read(request, &app, action).await?;
+    if let Some(parameters) = parameters {
+        input.value.as_object_mut().unwrap().extend(parameters.0);
+    }
     match action {
         "setup" | "login" => {
             return auth::authenticate(&app, &session, peer, input.decode()?, action == "setup")
@@ -152,6 +156,7 @@ pub async fn post(
         "logout" => return auth::logout(&app, &session).await,
         _ => {}
     }
+    let parameters_id = input.value["id"].as_str().map(str::to_owned);
     let result = match action {
         "save-avatar" => {
             media::save_profile(&app, media::ProfileImage::Avatar, input.upload("avatar")?).await?
@@ -166,6 +171,15 @@ pub async fn post(
         }
         "export" => {
             let id = crate::tasks::submit(&app.tasks, &crate::tasks::Task::Export {})
+                .await
+                .map_err(crate::tasks::api_error)?;
+            json!({"ok":true,"task_id":id})
+        }
+        "sync-comments" => {
+            if !crate::comments::sync_available(&Settings::load(&app).await?) {
+                return Err(Error::invalid("请先配置支持同步的第三方评论服务"));
+            }
+            let id = crate::tasks::submit(&app.tasks, &crate::tasks::Task::CommentSync {})
                 .await
                 .map_err(crate::tasks::api_error)?;
             json!({"ok":true,"task_id":id})
@@ -185,11 +199,8 @@ pub async fn post(
                 return Err(Error::invalid("站点 ID 格式不正确"));
             }
             let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
-            sqlx::query("DELETE FROM settings WHERE key='netlify_token'")
-                .execute(&mut *tx)
-                .await?;
             if !token.is_empty() {
-                sqlx::query("INSERT INTO settings(key,value) VALUES('netlify_token',?)")
+                sqlx::query("INSERT INTO settings(key,value) VALUES('netlify_token',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
                     .bind(&token)
                     .execute(&mut *tx)
                     .await?;
@@ -417,6 +428,10 @@ pub async fn post(
                 .bind(user)
                 .execute(&mut *tx)
                 .await?;
+            sqlx::query("DELETE FROM devices WHERE user_id=?")
+                .bind(user)
+                .execute(&mut *tx)
+                .await?;
             sqlx::query("DELETE FROM sessions WHERE user_id=? AND id<>?")
                 .bind(user)
                 .bind(&session.id)
@@ -442,6 +457,20 @@ pub async fn post(
         }
         _ => return Err(Error::not_found("接口不存在")),
     };
+    if matches!(
+        action,
+        "plugin-admin" | "save-plugin" | "remove-plugin" | "purge-plugin-posts"
+    ) {
+        let id = parameters_id.as_deref().unwrap_or("");
+        if !id.is_empty() {
+            sqlx::query(
+                "INSERT INTO events(resource,resource_id,operation) VALUES('plugins',?,'update')",
+            )
+            .bind(id)
+            .execute(&app.db)
+            .await?;
+        }
+    }
     Ok(Json(result).into_response())
 }
 async fn save_settings(app: &App, fields: Vec<(String, String)>) -> Result<()> {
@@ -478,7 +507,6 @@ async fn validate_settings(app: &App, input: &Value) -> Result<Vec<(String, Stri
             "reading_chars_per_minute" => Some((50, 3000)),
             "comment_rate_seconds" => Some((0, 3600)),
             "auto_deploy_debounce" => Some((1, 1440)),
-            "giscus_refresh_hours" => Some((0, 720)),
             "smtp_port" => Some((1, 65535)),
             _ => None,
         };

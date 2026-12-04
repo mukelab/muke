@@ -23,6 +23,9 @@ fn relative(value: &str) -> bool {
 }
 
 pub(super) fn manifest(value: &Value) -> Result<()> {
+    if let Some(native) = value.get("native") {
+        crate::native::validate(native)?;
+    }
     if value["protocol"] != 1 {
         bail!("插件协议版本不受支持，需要 protocol: 1");
     }
