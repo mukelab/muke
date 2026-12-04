@@ -9,7 +9,10 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{Connection, SqliteConnection, SqlitePool, sqlite::SqliteConnectOptions};
+use sqlx::{
+    Connection, SqliteConnection, SqlitePool,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode},
+};
 use std::{
     convert::Infallible,
     path::{Path, PathBuf},
@@ -106,6 +109,8 @@ pub async fn open(directory: &Path) -> Result<SqlitePool> {
     let options = SqliteConnectOptions::new()
         .filename(directory.join("tasks.sqlite"))
         .create_if_missing(true)
+        // WAL：调度每 5 秒写 next_run、推送每 2 秒读 outbox，回滚日志模式会互相锁死
+        .journal_mode(SqliteJournalMode::Wal)
         .busy_timeout(Duration::from_secs(5));
     let mut connection = SqliteConnection::connect_with(&options).await?;
     let mut tx = connection.begin().await?;

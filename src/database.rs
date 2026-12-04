@@ -1,7 +1,7 @@
 use anyhow::{Result, bail};
 use sqlx::{
     SqlitePool,
-    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 use std::{path::Path, time::Duration};
 
@@ -13,6 +13,8 @@ pub async fn open(data: &Path) -> Result<SqlitePool> {
             SqliteConnectOptions::new()
                 .filename(data.join("blog.sqlite"))
                 .create_if_missing(true)
+                // WAL：读不阻塞写；事件触发器与推送轮询并发后，回滚日志模式会频繁 database is locked
+                .journal_mode(SqliteJournalMode::Wal)
                 .busy_timeout(Duration::from_secs(5)),
         )
         .await?;
