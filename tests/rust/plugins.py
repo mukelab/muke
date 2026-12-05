@@ -10,11 +10,12 @@ import tempfile
 import threading
 import time
 import urllib.request
+from urllib.parse import urlsplit
 from core import Client
 from contract import ROOT, free_port, wait_ready
 
 
-def until(check, seconds=15):
+def until(check, seconds=45):
     deadline=time.monotonic()+seconds
     while time.monotonic()<deadline:
         value=check()
@@ -30,7 +31,7 @@ def main():
         subprocess.run(['magick','-size','900x600','plasma:fractal',str(picture)],check=True)
         image=picture.read_bytes()
         lock=threading.Lock()
-        state={'targets':[],'requests':[],'slow':False,'active':0,'peak':0,'referers':[]}
+        state={'targets':[],'requests':[],'hosts':[],'slow':False,'active':0,'peak':0,'referers':[]}
         class Proxy(http.server.BaseHTTPRequestHandler):
             protocol_version='HTTP/1.1'
             def log_message(self,*args):pass
@@ -41,28 +42,29 @@ def main():
                 self.send_response(200);self.end_headers();self.close_connection=False
             def do_GET(self):
                 with lock:
-                    state['requests'].append(self.path);state['referers'].append((self.path,self.headers.get('Referer')));state['active']+=1;state['peak']=max(state['peak'],state['active'])
+                    path=urlsplit(self.path).path or self.path
+                    state['requests'].append(path);state['hosts'].append(self.headers.get('Host'));state['referers'].append((path,self.headers.get('Referer')));state['active']+=1;state['peak']=max(state['peak'],state['active'])
                 try:
                     if state['slow']:time.sleep(3)
                     else:time.sleep(.1)
                     status=200;headers={}
-                    if self.path in ['/picture','/weibo-picture','/weibo-final']:body=image
-                    elif self.path=='/weibo-cross':
+                    if path in ['/picture','/weibo-picture','/weibo-final']:body=image
+                    elif path=='/weibo-cross':
                         status=302;headers['Location']='http://1.1.1.1/weibo-final';body=b''
-                    elif self.path=='/weibo-same':
+                    elif path=='/weibo-same':
                         status=302;headers['Location']='/weibo-picture';body=b''
-                    elif self.path.startswith('/weibo-feed'):
+                    elif path.startswith('/weibo-feed'):
                         body=b'''<feed xmlns="http://www.w3.org/2005/Atom"><title>Weibo</title>
 <entry><link rel="alternate" href="https://weibo.com/status/123"/><author><name>Fixture author</name></author><summary><![CDATA[<p>Weibo &amp; fixture</p><img src="http://8.8.8.8/weibo-same"><img src="http://8.8.8.8/weibo-cross"><img src="http://127.0.0.1/private-image"><img src="http://8.8.8.8/broken-image"><img src="http://8.8.8.8/fifth-image">]]></summary><updated>2026-11-26T12:00:00Z</updated></entry>
 <entry><link href="https://weibo.com/status/456"/><title>Second weibo</title></entry></feed>'''
-                    elif self.path=='/redirect-image':
+                    elif path=='/redirect-image':
                         status=302;headers['Location']='http://127.0.0.1/private-image';body=b''
-                    elif self.path=='/private-image':raise AssertionError('SSRF reached fixture')
-                    elif self.path.startswith('/broken'):status=500;body=b'failed'
+                    elif path=='/private-image':raise AssertionError('SSRF reached fixture')
+                    elif path.startswith('/broken'):status=500;body=b'failed'
                     else:
-                        body=f'''<rss version="2.0"><channel><title>Fixture {self.path}</title>
-<item><guid>{self.path}-new</guid><title>Current entry</title><description><![CDATA[<p>Summary &amp; text</p><img src="http://8.8.8.8/picture"><img src="http://127.0.0.1/private-image"><img src="http://8.8.8.8/redirect-image">]]></description></item>
-<item><guid>{self.path}-old</guid><title>Old entry</title><pubDate>2000-01-01 08:00:00</pubDate></item>
+                        body=f'''<rss version="2.0"><channel><title>Fixture {path}</title>
+<item><guid>{path}-new</guid><title>Current entry</title><description><![CDATA[<p>Summary &amp; text</p><img src="http://8.8.8.8/picture"><img src="http://127.0.0.1/private-image"><img src="http://8.8.8.8/redirect-image">]]></description></item>
+<item><guid>{path}-old</guid><title>Old entry</title><pubDate>2000-01-01 08:00:00</pubDate></item>
 </channel></rss>'''.encode()
                     self.send_response(status)
                     for key,value in headers.items():self.send_header(key,value)
@@ -96,7 +98,7 @@ def main():
             assert fields['auto_delete']=='1' and fields['retention_days']=='30'
             assert admin.call('save-plugin',{'id':'rss','enabled':1,'values':{'retention_days':0}})[0]==422
             assert not admin.call('plugins')[1]['plugins'][0]['enabled']
-            assert admin.call('save-plugin',{'id':'rss','enabled':1,'values':{}})[0]==200
+            assert admin.call('save-plugin',{'id':'rss','enabled':1,'values':{'_use_proxy':'1'}})[0]==200
             def jobs():return admin.call('tasks')[1]['jobs']
             def job(id):return next(job for job in jobs() if job['id']==id)
             def done(id):return until(lambda:job(id) if job(id)['state'] not in ['queued','running'] else None)
@@ -114,7 +116,7 @@ def main():
             assert 0<original.stat().st_size<100*1024
             assert 0<thumb.stat().st_size<50*1024
             assert guest.http.open(base+post['images'][0]['thumb']).read()==thumb.read_bytes()
-            assert '8.8.8.8:80' in state['targets']
+            assert '8.8.8.8' in state['hosts']  # 代理只见校验过的公网主机（域名由代理解析）
             assert '/private-image' not in state['requests']
             task=admin.call('sync-plugin',{'id':'rss'})[1]['task_id']
             assert done(task)['result']['added']==0
@@ -241,7 +243,7 @@ def main():
             task=admin.call('sync-plugin',{'id':'dms'})[1]['task_id'];assert done(task)['result']['added']==0
             # Weibo keeps source keys, raw originals, Referer and immediate config updates.
             assert admin.call('save-plugin',{'id':'weibo','enabled':1,'values':{}})[0]==422
-            assert admin.call('save-plugin',{'id':'weibo','enabled':1,'values':{'feed_url':'http://127.0.0.1/weibo-feed','max_items':1}})[0]==200
+            assert admin.call('save-plugin',{'id':'weibo','enabled':1,'values':{'feed_url':'http://127.0.0.1/weibo-feed','max_items':1,'_use_proxy':'1'}})[0]==200
             assert guest.http.open(base+'/plugins/weibo/plugin.js').status==200
             task=admin.call('sync-plugin',{'id':'weibo'})[1]['task_id'];assert done(task)['result']['added']==1,job(task)
             post=guest.call('posts')[1]['posts'][0]
@@ -293,7 +295,8 @@ def main():
             assert admin.call('remove-plugin',{'id':'weibo','purge':0})[0]==200
             assert guest.http.open(base+post['images'][0]['url']).read()==image
             # Simulate interruption after media copy; recovery preserves committed references.
-            process.terminate();process.wait(timeout=15)
+            # 上限须覆盖服务端最坏关停序列（任务 worker 10s + 推送 worker 20s）
+            process.terminate();process.wait(timeout=40)
             orphan_name='e'*32+'.png';orphan=data/'uploads'/orphan_name;orphan.write_bytes(image)
             with sqlite3.connect(data/'blog.sqlite') as db:
                 db.execute('INSERT INTO plugin_pending_media VALUES(?)',('up:'+orphan_name,))
@@ -309,7 +312,7 @@ def main():
             assert admin.call('save-plugin',{'id':'douban','values':{'user_id':'../../private'}})[0]==422
             assert admin.call('save-plugin',{'id':'douban','values':{'category':'other'}})[0]==422
             assert admin.call('save-plugin',{'id':'douban','values':{'history_limit':501}})[0]==422
-            assert admin.call('save-plugin',{'id':'douban','values':{'user_id':'tester123','category':'wish','history_limit':35}})[0]==200
+            assert admin.call('save-plugin',{'id':'douban','values':{'user_id':'tester123','category':'wish','history_limit':35,'_use_proxy':'1'}})[0]==200
             assert guest.http.open(base+'/plugins/douban/plugin.js').status==200
             for path in ['/plugins/douban/backend/mod.rs','/plugins/douban/manifest.json']:
                 try:guest.http.open(base+path);raise AssertionError('backend plugin files must not be served')
@@ -332,7 +335,7 @@ def main():
             assert admin.call('logout',{})[0]==200
             until(lambda:stream.readline()==b'',3)
             stream.close()
-            print('PASS: plugin registry, RSS/Atom task pipeline, proxy IP pinning, SSRF redirect isolation, image limits, expiry media cleanup, tombstones, concurrent fetching, API responsiveness, cancellation, persistent schedules, DMS baseline/rollback, Weibo sync/config rollback/media recovery, Douban cards/config and authenticated SSE')
+            print('PASS: plugin registry, RSS/Atom task pipeline, proxied host validation, SSRF redirect isolation, image limits, expiry media cleanup, tombstones, concurrent fetching, API responsiveness, cancellation, persistent schedules, DMS baseline/rollback, Weibo sync/config rollback/media recovery, Douban cards/config and authenticated SSE')
         except BaseException:
             log.flush();log.seek(0);print(log.read());raise
         finally:

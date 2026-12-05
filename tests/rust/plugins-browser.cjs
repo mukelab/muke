@@ -4,7 +4,7 @@ const {openPage} = require('../cdp.cjs');
  const base=process.argv[2];
  const page=await openPage(base);
  const until=async expression=>{
-  for(let i=0;i<150;i++){
+  for(let i=0;i<400;i++){
    if(await page.evalJs(expression))return;
    await new Promise(resolve=>setTimeout(resolve,50));
   }

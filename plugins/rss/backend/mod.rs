@@ -282,8 +282,10 @@ impl Plugin for Rss {
                     return Err(Error::invalid("订阅地址过长"));
                 }
                 network::parse_url(url).map_err(|e| Error::invalid(e.to_string()))?;
+                let config = super::config(self, &Settings::load(app).await?);
                 let xml = app
                     .network
+                    .via_proxy(config.enabled("_use_proxy"))
                     .get(
                         url,
                         true,
@@ -558,12 +560,13 @@ async fn fetch_identity(
     feed: &Feed,
     name: &str,
     host: &str,
+    use_proxy: bool,
 ) -> anyhow::Result<String> {
     let mut url = url::Url::parse("https://www.google.com/s2/favicons")?;
     url.query_pairs_mut()
         .append_pair("sz", "64")
         .append_pair("domain", network::parse_url(&feed.url)?.host_str().unwrap());
-    let image = match fetch_image(app, ctx, url.as_str(), 0).await {
+    let image = match fetch_image(app, ctx, url.as_str(), 0, use_proxy).await {
         Ok(image) => image,
         Err(_) => {
             ctx.check()?;
@@ -649,6 +652,7 @@ async fn collect(
     ctx.check()?;
     let xml = app
         .network
+        .via_proxy(config.enabled("_use_proxy"))
         .get(&feed.url, true, 8 * 1024 * 1024, &ctx.stop)
         .await?;
     let (title, entries) = parse(&xml, app.config.timezone)?;
@@ -665,7 +669,7 @@ async fn collect(
         &host
     };
     let icon = if feed.icon.is_empty() {
-        fetch_identity(app, ctx, feed, name, &host).await?
+        fetch_identity(app, ctx, feed, name, &host, config.enabled("_use_proxy")).await?
     } else {
         feed.icon.clone()
     };
@@ -695,7 +699,7 @@ async fn collect(
         let mut images = Vec::new();
         for url in &entry.images {
             ctx.check()?;
-            if let Ok(name) = fetch_image(app, ctx, url, 120).await {
+            if let Ok(name) = fetch_image(app, ctx, url, 120, config.enabled("_use_proxy")).await {
                 images.push(name);
             }
         }
@@ -762,9 +766,11 @@ async fn fetch_image(
     ctx: &tasks::Context,
     url: &str,
     min_size: u32,
+    use_proxy: bool,
 ) -> anyhow::Result<String> {
     let bytes = app
         .network
+        .via_proxy(use_proxy)
         .get(url, false, 16 * 1024 * 1024, &ctx.stop)
         .await?;
     let name = format!("{}.webp", &crate::auth::random_token()?[..32]);

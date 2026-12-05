@@ -6,6 +6,7 @@ mod feed;
 mod import;
 pub mod install;
 mod process;
+pub mod records;
 mod registry;
 mod remote;
 pub use registry::Registry;
@@ -197,6 +198,16 @@ pub fn config(plugin: &dyn Plugin, settings: &Settings) -> Settings {
         "_enabled".into(),
         settings.get(&setting_key(plugin, "enabled")).into(),
     );
+    // 通用插件开关：出站请求是否经全局代理（默认关闭）
+    let use_proxy = settings.get(&setting_key(plugin, "use_proxy"));
+    values.insert(
+        "_use_proxy".into(),
+        if use_proxy.is_empty() {
+            "0".into()
+        } else {
+            use_proxy.into()
+        },
+    );
     for field in plugin.manifest()["fields"]
         .as_array()
         .expect("plugin fields")
@@ -276,6 +287,16 @@ pub async fn admin_list(app: &App) -> Result<Value> {
         for field in item["fields"].as_array_mut().unwrap() {
             field["value"] = json!(config.get(field["key"].as_str().unwrap()));
         }
+        // 核心注入的通用字段：与插件自定义字段同构渲染，保存走同一入口
+        item["fields"].as_array_mut().unwrap().push(json!({
+            "key": "_use_proxy",
+            "label": "经代理访问",
+            "type": "select",
+            "options": {"0": "关闭（默认）", "1": "开启"},
+            "hint": "开启后此插件的订阅与图片抓取经由站点设置中的 HTTP 代理；需先配置全局代理",
+            "generic": true,
+            "value": config.get("_use_proxy"),
+        }));
         let prefix = format!("plugin:{}:", plugin.id());
         item["enabled"] = json!(config.enabled("_enabled"));
         item["post_count"] = json!(
@@ -357,6 +378,31 @@ pub async fn save(app: &App, input: &Value) -> Result<Value> {
             }
         }
         changes.push((setting_key(plugin.as_ref(), key), raw));
+    }
+    // 通用字段 _use_proxy：开启时必须已配置全局代理（后台设置或配置文件）
+    if let Some(value) = values.get("_use_proxy") {
+        let raw = match value {
+            Value::String(s) => s.trim().to_owned(),
+            Value::Number(n) => n.to_string(),
+            _ => return Err(Error::invalid("插件设置格式无效")),
+        };
+        let raw = if raw.is_empty() { "0".to_owned() } else { raw };
+        if !matches!(raw.as_str(), "0" | "1") {
+            return Err(Error::invalid("代理开关取值无效"));
+        }
+        if raw == "1" {
+            let settings = Settings::load(app).await?;
+            let configured = !settings.get("http_proxy").is_empty()
+                || app
+                    .config
+                    .http_proxy
+                    .as_deref()
+                    .is_some_and(|value| !value.is_empty());
+            if !configured {
+                return Err(Error::invalid("请先在「站点参数 → 网络」中配置 HTTP 代理"));
+            }
+        }
+        changes.push((setting_key(plugin.as_ref(), "use_proxy"), raw));
     }
     if let Some(enabled) = input.get("enabled") {
         changes.push((

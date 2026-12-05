@@ -1,13 +1,18 @@
 use anyhow::{Result, bail};
 use curl::easy::{Easy, List, WriteError};
-use std::{net::IpAddr, sync::Arc, time::Duration};
+use std::{
+    net::IpAddr,
+    sync::{Arc, RwLock},
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
 #[derive(Clone)]
 pub struct Client {
     slots: Arc<tokio::sync::Semaphore>,
-    proxy: Option<String>,
+    /// 运行中可热更新：后台「HTTP 代理」设置保存后即时生效。
+    proxy: Arc<RwLock<String>>,
     #[cfg(test)]
     pub(crate) fixture: Option<Arc<std::sync::Mutex<TestResponses>>>,
 }
@@ -24,10 +29,27 @@ impl Client {
     pub fn new(proxy: Option<String>) -> Self {
         Self {
             slots: Arc::new(tokio::sync::Semaphore::new(4)),
-            proxy,
+            proxy: Arc::new(RwLock::new(proxy.unwrap_or_default())),
             #[cfg(test)]
             fixture: None,
         }
+    }
+
+    /// 更新代理设置；空字符串表示直连。
+    pub fn set_proxy(&self, value: &str) {
+        if let Ok(mut guard) = self.proxy.write() {
+            *guard = value.trim().to_owned();
+        }
+    }
+
+    /// 作用域客户端：on 为 true 时沿用全局代理（含后续热更新），
+    /// false 时强制直连。供按插件开关决定出站路径的调用方使用。
+    pub fn via_proxy(&self, on: bool) -> Client {
+        let mut next = self.clone();
+        if !on {
+            next.proxy = Arc::new(RwLock::new(String::new()));
+        }
+        next
     }
 
     pub async fn get(
@@ -124,8 +146,14 @@ impl Client {
             {
                 bail!("目标地址为内网、保留地址或无法解析");
             }
-            let ip = addresses[0].ip();
-            let proxy = self.proxy.clone();
+            // glibc 对 A/AAAA 混合结果倾向 IPv6 优先，而本机部分 CDN 的 v6 路由
+            // 不可达；优先选 IPv4，解析结果没有 v4 时才用 v6。
+            let ip = addresses
+                .iter()
+                .find(|address| address.is_ipv4())
+                .unwrap_or(&addresses[0])
+                .ip();
+            let proxy = self.proxy.read().ok().map(|guard| guard.clone());
             let target = url.clone();
             let lease = permit.clone();
             let stop = stop.clone();
@@ -161,23 +189,23 @@ impl Client {
                 }
                 request.accept_encoding("")?;
                 request.progress(true)?;
-                let address = match ip {
-                    IpAddr::V4(ip) => ip.to_string(),
-                    IpAddr::V6(ip) => format!("[{ip}]"),
-                };
-                let resolve_host = if host.contains(':') {
-                    format!("[{host}]")
-                } else {
-                    host
-                };
-                let mut resolve = List::new();
-                resolve.append(&format!("{resolve_host}:{port}:{address}"))?;
-                request.resolve(resolve)?;
-                if proxy.as_ref().is_some_and(|s| !s.is_empty()) {
-                    let mut targets = List::new();
-                    targets.append(&format!("{resolve_host}:{port}:{address}:{port}"))?;
-                    request.connect_to(targets)?;
-                    request.http_proxy_tunnel(true)?;
+                if proxy.as_ref().is_none_or(|s| s.is_empty()) {
+                    // 直连：把 SSRF 校验过的 IP 锁进解析，防 DNS 重绑定。
+                    // 走代理时域名原样交给代理拨号——本机解析可能只得到不可达地址
+                    // （如部分图床仅回 IPv6 而本机无 v6 路由），锁死本机结果会让
+                    // 代理也无路可走；内网目标仍在上游被 SSRF 校验拦截。
+                    let address = match ip {
+                        IpAddr::V4(ip) => ip.to_string(),
+                        IpAddr::V6(ip) => format!("[{ip}]"),
+                    };
+                    let resolve_host = if host.contains(':') {
+                        format!("[{host}]")
+                    } else {
+                        host
+                    };
+                    let mut resolve = List::new();
+                    resolve.append(&format!("{resolve_host}:{port}:{address}"))?;
+                    request.resolve(resolve)?;
                 }
                 let mut body = Vec::new();
                 let mut location = None;

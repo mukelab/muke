@@ -131,6 +131,7 @@ impl Plugin for Remote {
             bail!("插件单次返回动态超过 1000 条");
         }
         let mut added = 0;
+        let use_proxy = super::config(self, &Settings::load(app).await?).enabled("_use_proxy");
         for post in posts {
             ctx.check()?;
             if post.key.is_empty() || post.key.len() > 500 || post.images.len() > 16 {
@@ -151,7 +152,7 @@ impl Plugin for Remote {
             }
             let mut images = Vec::new();
             for url in post.images {
-                images.push(import::fetch_image(app, ctx, &url, 0, "").await?);
+                images.push(import::fetch_image(app, ctx, &url, 0, "", use_proxy).await?);
             }
             added += import::save(
                 app,

@@ -82,9 +82,11 @@ pub async fn fetch_image(
     url: &str,
     min_size: u32,
     referer: &str,
+    use_proxy: bool,
 ) -> Result<String> {
     let bytes = app
         .network
+        .via_proxy(use_proxy)
         .get_with_referer(url, false, 15 * 1024 * 1024, &ctx.stop, Some(referer))
         .await?;
     let name = crate::auth::random_token()?[..32].to_owned();

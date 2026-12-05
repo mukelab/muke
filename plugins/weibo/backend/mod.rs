@@ -199,6 +199,7 @@ impl Plugin for Weibo {
         let config = super::config(self, &Settings::load(app).await?);
         let xml = app
             .network
+            .via_proxy(config.enabled("_use_proxy"))
             .get(config.get("feed_url"), true, 8 * 1024 * 1024, &ctx.stop)
             .await?;
         let entries = parse(&xml, app.config.timezone)?;
@@ -216,8 +217,15 @@ impl Plugin for Weibo {
             let mut images = Vec::new();
             for url in &entry.images {
                 ctx.check()?;
-                if let Ok(name) =
-                    import::fetch_image(app, ctx, url, 120, "https://weibo.com/").await
+                if let Ok(name) = import::fetch_image(
+                    app,
+                    ctx,
+                    url,
+                    120,
+                    "https://weibo.com/",
+                    config.enabled("_use_proxy"),
+                )
+                .await
                 {
                     images.push(name);
                 }

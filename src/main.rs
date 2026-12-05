@@ -108,6 +108,14 @@ async fn main() -> Result<()> {
                 media_slots: Arc::new(tokio::sync::Semaphore::new(2)),
                 content_lock: Arc::new(tokio::sync::RwLock::new(())),
             };
+            // 后台保存的代理优先于配置文件；表中显式空串表示强制直连
+            if let Some(stored) =
+                sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key='http_proxy'")
+                    .fetch_optional(&state.db)
+                    .await?
+            {
+                state.network.set_proxy(&stored);
+            }
             muke::media::recover(&state).await?;
             muke::plugins::migrate(&state).await?;
             let worker_state = state.clone();

@@ -66,6 +66,16 @@ pub(crate) async fn state(app: &App, session: &Session) -> Result<Value> {
     state["admin"] = json!(session.user.is_some());
     state["csrf"] = json!(session.csrf);
     if session.user.is_some() {
+        // 管理员可见的运行时代理：后台保存值优先，回落到配置文件；访客与静态导出不含此项
+        let proxy = {
+            let stored = settings.get("http_proxy");
+            if stored.is_empty() {
+                app.config.http_proxy.as_deref().unwrap_or("")
+            } else {
+                stored
+            }
+        };
+        state["options"]["http_proxy"] = json!(proxy);
         state["capabilities"]["comment_sync"] = json!(crate::comments::sync_available(&settings));
         state["version"] = json!(env!("CARGO_PKG_VERSION"));
         state["netlify"] = json!({"site":settings.get("netlify_site"),"has_token":!settings.get("netlify_token").is_empty(),"auto_deploy":settings.enabled("auto_deploy"),"auto_deploy_debounce":settings.number("auto_deploy_debounce")});

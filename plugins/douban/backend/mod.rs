@@ -214,6 +214,7 @@ impl Plugin for Douban {
             );
             let html = app
                 .network
+                .via_proxy(config.enabled("_use_proxy"))
                 .get_with_referer(
                     &url,
                     false,
@@ -235,8 +236,15 @@ impl Plugin for Douban {
                     continue;
                 }
                 if !cover.is_empty()
-                    && let Ok(name) =
-                        import::fetch_image(app, ctx, &cover, 0, "https://movie.douban.com/").await
+                    && let Ok(name) = import::fetch_image(
+                        app,
+                        ctx,
+                        &cover,
+                        0,
+                        "https://movie.douban.com/",
+                        config.enabled("_use_proxy"),
+                    )
+                    .await
                 {
                     post.images.push(name);
                 }
