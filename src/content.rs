@@ -274,6 +274,9 @@ pub async fn save_post(app: &App, mut input: SavePost, uploaded: Vec<String>) ->
     Ok(json!({"ok":true}))
 }
 pub async fn delete_post(app: &App, id: i64) -> Result<Value> {
+    delete_post_from(app, id, None).await
+}
+pub async fn delete_post_from(app: &App, id: i64, source: Option<&str>) -> Result<Value> {
     let _guard = app.content_lock.write().await;
     let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
     let post: Option<(String, String, String, String)> =
@@ -281,6 +284,11 @@ pub async fn delete_post(app: &App, id: i64) -> Result<Value> {
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
+    if let Some(expected) = source
+        && !post.as_ref().is_some_and(|row| row.1 == expected)
+    {
+        return Err(Error::not_found("插件记录不存在"));
+    }
     if let Some((_, source, key, _)) = &post
         && !key.is_empty()
     {

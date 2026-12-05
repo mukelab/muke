@@ -12,6 +12,12 @@ import { tasksHTML, bindTasks } from './tasks.js';
 import { modelsHTML, bindModels } from './models.js';
 import { pluginInstallHTML, bindPluginInstall } from './plugin-install.js';
 
+import { recordsHTML, bindRecords } from './plugin-records.js';
+
+function recordsPluginId() {
+ return new URLSearchParams(location.search).get('plugin');
+}
+
 export function optionsFormHTML() {
  return `<form id="options-form" class="panel options-panel"><span class="eyebrow">SITE OPTIONS</span><h2>站点参数</h2><p class="small-label">保存即生效；未改动的项沿用配置文件默认值。</p>${
  settingGroups.map(([group, fields]) => `<div class="option-group"><h4>${group}</h4><div class="options-grid">${fields.map(([k, label, type, hint, options]) => options ? `<label>${label}<select name="${k}">${options.map(([v, l]) => `<option value="${v}" ${(store.state.options?.[k] ?? '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : `<label>${label}<input name="${k}" type="${type}" value="${esc(String(store.state.options?.[k] ?? ''))}" placeholder="${hint}"></label>`).join('')}</div></div>`).join('')
@@ -25,7 +31,7 @@ export function pluginFieldHTML(f) {
 }
 export function pluginCardHTML(pl) {
  const lastSync = pl.last_sync ? new Date(pl.last_sync * 1000).toLocaleString('zh-CN', {year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'}) : '';
- return `<div class="panel plugin-card${pl.busy ? ' plugin-busy' : ''}" data-plugin="${esc(pl.id)}"><div class="plugin-head"><div class="plugin-title"><h2>${esc(pl.name)}${pl.page?.route ? ` <a class="text-link plugin-open" href="${esc(pl.page.route)}/" target="_blank" rel="noopener">打开页面 ${icon('arrow')}</a>` : ''}</h2><span class="small-label">已同步 ${pl.post_count} 条${lastSync ? ' · 上次 ' + esc(lastSync) : ''}</span><span class="plugin-task-state small-label" role="status">${pl.busy ? esc(pl.busy) : ''}</span></div><div class="plugin-controls"><button class="secondary plugin-settings" type="button">设置</button><label class="switch-line"><input type="checkbox" class="plugin-enabled" ${pl.enabled ? 'checked' : ''}> 启用</label></div></div><p class="small-label plugin-desc">${esc(pl.description)}</p>${pl.installation ? `<p class="small-label">版本 ${esc(pl.version)} · ${esc(pl.installation.source)}</p>` : ''}${pl.last_error ? `<p class="plugin-error small-label">上次失败：${esc(pl.last_error)}</p>` : ''}<div class="plugin-actions"><button class="text-link plugin-sync" type="button" ${pl.methods && !pl.methods.includes('sync') ? 'hidden' : ''}>立即同步</button>${pl.installation ? '<button class="text-link plugin-rebuild" type="button">更新并重新编译</button>' : ''}${pl.supports_history ? `<button class="text-link plugin-sync-all" type="button">同步历史</button>` : ''}<span class="plugin-danger"><button class="text-link plugin-purge" type="button">清空动态</button><button class="text-link plugin-remove" type="button">移除插件</button></span></div></div>`;
+ return `<div class="panel plugin-card${pl.busy ? ' plugin-busy' : ''}" data-plugin="${esc(pl.id)}"><div class="plugin-head"><div class="plugin-title"><h2>${esc(pl.name)}${pl.page?.route ? ` <a class="text-link plugin-open" href="${esc(pl.page.route)}/" target="_blank" rel="noopener">打开页面 ${icon('arrow')}</a>` : ''}</h2><span class="small-label">已同步 ${pl.post_count} 条${lastSync ? ' · 上次 ' + esc(lastSync) : ''}</span><span class="plugin-task-state small-label" role="status">${pl.busy ? esc(pl.busy) : ''}</span></div><div class="plugin-controls"><button class="secondary plugin-settings" type="button">设置</button><label class="switch-line"><input type="checkbox" class="plugin-enabled" ${pl.enabled ? 'checked' : ''}> 启用</label></div></div><p class="small-label plugin-desc">${esc(pl.description)}</p>${pl.installation ? `<p class="small-label">版本 ${esc(pl.version)} · ${esc(pl.installation.source)}</p>` : ''}${pl.last_error ? `<p class="plugin-error small-label">上次失败：${esc(pl.last_error)}</p>` : ''}<div class="plugin-actions"><a class="text-link" href="/admin?tab=plugins&amp;plugin=${encodeURIComponent(pl.id)}">数据管理</a><button class="text-link plugin-sync" type="button" ${pl.methods && !pl.methods.includes('sync') ? 'hidden' : ''}>立即同步</button>${pl.installation ? '<button class="text-link plugin-rebuild" type="button">更新并重新编译</button>' : ''}${pl.supports_history ? `<button class="text-link plugin-sync-all" type="button">同步历史</button>` : ''}<span class="plugin-danger"><button class="text-link plugin-purge" type="button">清空动态</button><button class="text-link plugin-remove" type="button">移除插件</button></span></div></div>`;
 }
 
 export function adminSectionHTML() {
@@ -92,6 +98,10 @@ export function adminSectionHTML() {
  }
  if (store.adminTab === 'publish') return `<div class="settings-cols"><div class="settings-left"><div class="panel export-panel"><span class="eyebrow">STATIC EXPORT</span><h2>生成静态站点</h2><p>导出纯静态 HTML，包含已加载动态、文章及插件内容；已审评论烘焙为只读。</p><div class="dialog-actions left"><button id="export-site" class="primary">${icon('download')}生成静态站点</button><button id="download-static" class="secondary" type="button">下载站点包 (zip)</button></div><p id="export-status" class="export-status" role="status">导出目录：项目内的 dist/；下载打包最近一次生成结果</p></div></div><div><div class="panel netlify-panel"><span class="eyebrow">ONE CLICK TO NETLIFY</span><h2>一键部署</h2>${store.state.netlify?.has_token ? `<p class="small-label">已绑定站点 ${esc(store.state.netlify?.site || '')}</p>` : '<p class="small-label">先保存访问令牌和站点 ID，之后点一下即可自动导出并上传。</p>'}<button id="deploy-site" class="primary">部署到 Netlify ${icon('arrow')}</button>${store.state.capabilities?.comment_sync ? '<button id="sync-comments" class="text-link" type="button" title="更新第三方评论与点赞计数，下次部署时使用">同步评论</button>' : ''}<button id="cancel-deploy" class="secondary" type="button" hidden>取消部署</button><button id="netlify-toggle" class="text-link" type="button" aria-expanded="false">${store.state.netlify?.has_token ? '修改配置' : '配置凭据'}</button><form id="auto-deploy-form"><label class="auto-deploy-check"><input type="checkbox" name="auto_deploy" ${store.state.netlify?.auto_deploy ? 'checked' : ''}>发布新动态后自动部署（默认关闭）</label><label>防抖等待（分钟）<input name="auto_deploy_debounce" type="number" min="1" max="1440" value="${store.state.netlify?.auto_deploy_debounce ?? 10}"></label><p class="small-label">静默指定分钟无新动态才执行，期间再发动态会顺延计时；手动发布与插件同步产生的新动态触发。</p><button class="secondary" type="submit">保存自动部署设置</button></form><div id="netlify-form-wrap" ${store.state.netlify?.has_token ? 'hidden' : ''}><form id="netlify-form"><label>访问令牌<input name="token" type="password" autocomplete="off" placeholder="${store.state.netlify?.has_token ? '已保存，留空则保持不变' : 'Netlify Access Token'}"></label><label>站点 ID<input name="site" value="${esc(store.state.netlify?.site || '')}" placeholder="例如 my-site-1234 或站点 UUID"></label><button class="secondary" type="submit">保存设置</button></form></div><p id="netlify-status" class="export-status" role="status">${store.state.netlify?.has_token ? '点击上方按钮：后台任务自动导出并上传，可离开页面。' : ''}</p><div id="deploy-progress" class="deploy-bar" hidden><i></i></div>${store.state.capabilities?.comment_sync ? '<p id="comment-sync-status" class="small-label" role="status">评论计数单独同步，部署时使用已保存的结果。</p>' : ''}</div></div></div>`;
  if (store.adminTab === 'options') return optionsFormHTML();
+ if (store.adminTab === 'plugins' && recordsPluginId()) {
+  const plugin = store.pluginsAdmin?.find(pl => pl.id === recordsPluginId() && !pl.removed);
+  return plugin ? recordsHTML(plugin) : store.pluginsAdmin ? '<p>插件不存在。</p>' : '<p>正在读取插件…</p>';
+ }
  if (store.adminTab === 'plugins') {
   if (store.pluginsAdmin === null) return '<p class="panel">正在读取插件…</p>';
   const cards = (store.pluginsAdmin || []).filter(pl => !pl.removed);
@@ -243,6 +253,11 @@ export function bindAdminSection() {
   let active = true;
   onViewLeave(() => { active = false; });
   loadPlugins().then(() => { if (active) admin(); });
+  return;
+ }
+ if (store.adminTab === 'plugins' && recordsPluginId()) {
+  const plugin = store.pluginsAdmin.find(pl => pl.id === recordsPluginId() && !pl.removed);
+  if (plugin) bindRecords(plugin);
   return;
  }
  if (store.adminTab === 'comments' && !store.commentsData) { loadCommentsAdmin().then(() => admin()).catch(() => admin()); return; }

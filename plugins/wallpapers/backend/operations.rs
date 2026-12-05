@@ -176,3 +176,45 @@ async fn clear_cache(app: &App, id: &str) -> Result<()> {
     }
     Ok(())
 }
+
+pub async fn records(app: &App, input: &Value) -> Result<Value> {
+    let id = input["record"].as_str().unwrap_or("");
+    match input["op"].as_str() {
+        Some("list") => {
+            let q = input["q"].as_str().unwrap_or("");
+            let page = input["page"].as_u64().unwrap_or(0).min(i32::MAX as u64);
+            let mut items: Vec<Value> = sqlx::query("SELECT id,path AS title,name AS content,width || ' × ' || height AS detail FROM wallpapers WHERE instr(lower(path),lower(?))>0 OR instr(lower(name),lower(?))>0 ORDER BY mtime DESC,id LIMIT 26 OFFSET ?")
+                .bind(q).bind(q).bind((page * 25) as i64).fetch_all(&app.db).await?.into_iter().map(crate::app::row_json).collect();
+            let more = items.len() > 25;
+            items.truncate(25);
+            for row in &mut items {
+                row["image"] = Wallpapers
+                    .resolve_ref(app, &format!("wall:{}", row["id"].as_str().unwrap()))
+                    .await?
+                    .unwrap_or(Value::Null);
+            }
+            Ok(json!({"items":items,"more":more}))
+        }
+        Some("delete") => delete(app, json!({"wall_id":id})).await,
+        Some("update") => {
+            let name = input["content"].as_str().unwrap_or("").trim();
+            if name.is_empty() || name.chars().count() > 255 {
+                return Err(Error::invalid("显示名称需为 1–255 字"));
+            }
+            let _operation = super::super::mutation_guard(app, "wallpapers")?;
+            let _content = app.content_lock.write().await;
+            if sqlx::query("UPDATE wallpapers SET name=? WHERE id=?")
+                .bind(name)
+                .bind(id)
+                .execute(&app.db)
+                .await?
+                .rows_affected()
+                == 0
+            {
+                return Err(Error::not_found("壁纸不存在"));
+            }
+            Ok(json!({"ok":true}))
+        }
+        _ => Err(Error::invalid("图库管理操作无效")),
+    }
+}

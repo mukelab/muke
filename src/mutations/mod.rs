@@ -194,6 +194,7 @@ pub async fn post(
         "remove-plugin" => crate::plugins::remove(&app, &input.value, true).await?,
         "purge-plugin-posts" => crate::plugins::remove(&app, &input.value, false).await?,
         "sync-plugin" => plugins::sync(&app, &input).await?,
+        "plugin-records" => crate::plugins::records::manage(&app, &input.value).await?,
         "plugin-admin" => plugins::admin(&app, &input).await?,
         "comment" => {
             crate::comments::submit(&app, peer, &user_agent, &host, input.decode()?).await?

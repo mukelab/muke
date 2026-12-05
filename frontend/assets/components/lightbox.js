@@ -3,6 +3,7 @@ import { toast } from '../lib/ui.js';
 export let lbItems = [], lbIndex = 0, lbScale = 1, lbPan = {x: 0, y: 0}, lbDragging = null, lbSwipe = null, lbCurrentLayer = null, lbToken = 0, lbSourceRect = null;
 
 export const lightboxEl = () => document.querySelector('#lightbox');
+let returnDialog, returnFocus;
 
 export const lbImage = () => lbCurrentLayer?.querySelector('img');
 
@@ -30,8 +31,12 @@ export function openLightbox(items, index, sourceEl) {
  if (!Array.isArray(items) || !items.length || index < 0 || index >= items.length) return;
  lbItems = items;
  lbSourceRect = sourceEl?.getBoundingClientRect() || null;
+ returnDialog = sourceEl?.closest('dialog[open]');
+ returnFocus = sourceEl?.closest('button, a');
+ returnDialog?.close();
  lbLockScroll();
  lightboxEl().hidden = false;
+ lightboxEl().querySelector('button[data-lb-close]').focus({preventScroll:true});
  requestAnimationFrame(() => lightboxEl().classList.add('open'));
  showLightbox(index, 0);
 }
@@ -125,6 +130,9 @@ export function closeLightbox() {
   box.querySelectorAll('.lb-layer').forEach(l => l.remove());
   lbCurrentLayer = null;
   lbSourceRect = null;
+  if (returnDialog?.isConnected && !returnDialog.open) returnDialog.showModal();
+  if (returnFocus?.isConnected) returnFocus.focus({preventScroll:true});
+  returnDialog = returnFocus = null;
  }, 320);
 }
 

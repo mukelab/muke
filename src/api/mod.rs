@@ -7,6 +7,7 @@ mod state;
 pub use crate::app::App;
 pub use crate::app::row_json;
 pub use media::{image_file, upload_name};
+pub(crate) use posts::post_images;
 pub use posts::posts_filtered;
 pub use state::public_state;
 

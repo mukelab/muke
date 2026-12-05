@@ -2,6 +2,7 @@
   "id": "wallpapers",
   "name": "壁纸收藏",
   "description": "扫描本地壁纸目录并展示瀑布流；新壁纸按文件时间自动发布为一条动态。",
+  "record_collections": [{"id":"gallery","label":"图库","field_label":"显示名称","delete_notice":"将删除磁盘原图并移除关联动态中的这张图片。以后把文件放回壁纸目录，扫描时会重新收录。"}],
   "frontend": {
     "module": "plugin.js",
     "style": "plugin.css"

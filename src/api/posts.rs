@@ -80,17 +80,7 @@ pub async fn posts_filtered(
     items.truncate(limit as usize);
     let next = next_cursor(&items, more, true);
     for item in &mut items {
-        let refs: Vec<String> =
-            serde_json::from_str(item["images"].as_str().unwrap_or("[]")).unwrap_or_default();
-        let mut images = Vec::new();
-        for reference in refs {
-            if let Some(value) = super::media::upload_info(app, &reference).await {
-                images.push(value);
-            } else if let Some(value) = crate::plugins::resolve_ref(app, &reference).await? {
-                images.push(value);
-            }
-        }
-        item["images"] = json!(images);
+        item["images"] = post_images(app, item["images"].as_str().unwrap_or("[]")).await?;
         item["meta"] =
             serde_json::from_str(item["meta"].as_str().unwrap_or("")).unwrap_or(json!([]));
         if let Some(reference) = item["meta"]
@@ -104,4 +94,17 @@ pub async fn posts_filtered(
         }
     }
     Ok(json!({"posts":items,"total":total,"next_cursor":next}))
+}
+
+pub(crate) async fn post_images(app: &App, encoded: &str) -> Result<Value> {
+    let refs: Vec<String> = serde_json::from_str(encoded).unwrap_or_default();
+    let mut images = Vec::new();
+    for reference in refs {
+        if let Some(value) = super::media::upload_info(app, &reference).await {
+            images.push(value);
+        } else if let Some(value) = crate::plugins::resolve_ref(app, &reference).await? {
+            images.push(value);
+        }
+    }
+    Ok(json!(images))
 }

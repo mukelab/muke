@@ -56,6 +56,27 @@ pub(super) fn manifest(value: &Value) -> Result<()> {
     {
         bail!("插件声明了不受支持的方法");
     }
+    if let Some(collections) = value.get("record_collections") {
+        let mut names = std::collections::HashSet::new();
+        if !methods.iter().any(|method| method == "admin") {
+            bail!("数据管理集合需要 admin 方法");
+        }
+        for collection in collections
+            .as_array()
+            .context("record_collections 必须为数组")?
+        {
+            let id = collection["id"].as_str().unwrap_or("");
+            if !identifier(id)
+                || id == "posts"
+                || !names.insert(id)
+                || !collection["label"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty())
+            {
+                bail!("数据管理集合标识或名称无效");
+            }
+        }
+    }
     if value.get("setting_keys").is_some() {
         bail!("独立插件不能映射主程序配置键");
     }

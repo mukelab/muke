@@ -116,6 +116,7 @@ pub async fn open(directory: &Path) -> Result<SqlitePool> {
     let mut tx = connection.begin().await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, resource TEXT NOT NULL, dedup TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued', cancel_requested INTEGER NOT NULL DEFAULT 0, phase TEXT NOT NULL DEFAULT '', completed INTEGER NOT NULL DEFAULT 0, total INTEGER, result TEXT, error TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, started_at TEXT, finished_at TEXT)").execute(&mut *tx).await?;
     sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS jobs_active ON jobs(dedup) WHERE state IN ('queued','running')").execute(&mut *tx).await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS jobs_finished ON jobs(finished_at DESC,id DESC) WHERE finished_at IS NOT NULL").execute(&mut *tx).await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS schedules (key TEXT PRIMARY KEY, payload TEXT NOT NULL, interval_seconds INTEGER NOT NULL, next_run INTEGER NOT NULL)").execute(&mut *tx).await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS job_logs (job_id INTEGER PRIMARY KEY REFERENCES jobs(id), output TEXT NOT NULL)").execute(&mut *tx).await?;
     sqlx::query(
@@ -156,7 +157,31 @@ pub async fn submit(pool: &SqlitePool, task: &Task) -> Result<i64> {
         .bind(task.kind()).bind(task.resource()).bind(crate::auth::digest(&payload)).bind(payload).fetch_one(pool).await?)
 }
 pub async fn list(pool: &SqlitePool) -> Result<Value> {
-    let rows = sqlx::query("SELECT j.id,j.kind,j.resource,j.state,j.cancel_requested,j.phase,j.completed,j.total,j.result,j.error,j.created_at,j.started_at,j.finished_at,(SELECT substr(output,-2048) FROM job_logs WHERE job_id=j.id) AS log_tail FROM jobs j ORDER BY j.id DESC LIMIT 100").fetch_all(pool).await?;
+    let rows = sqlx::query(
+        "WITH recent AS (SELECT id FROM jobs ORDER BY id DESC LIMIT 100),
+              running AS (SELECT id FROM jobs WHERE state='running'),
+              running_logs AS (
+                  SELECT j.id FROM jobs j JOIN job_logs l ON l.job_id=j.id
+                  WHERE j.state='running' AND l.output<>''
+                  ORDER BY j.started_at DESC,j.id DESC LIMIT 3
+              ),
+              finished_logs AS (
+                  SELECT j.id FROM jobs j JOIN job_logs l ON l.job_id=j.id
+                  WHERE j.finished_at IS NOT NULL AND l.output<>''
+                  ORDER BY j.finished_at DESC,j.id DESC LIMIT 3
+              ),
+              previews AS (SELECT id FROM running_logs UNION ALL SELECT id FROM finished_logs)
+         SELECT j.id,j.kind,j.resource,j.state,j.cancel_requested,j.phase,j.completed,j.total,
+                j.result,j.error,j.created_at,j.started_at,j.finished_at,
+                CASE WHEN j.id IN (SELECT id FROM previews) THEN
+                    (SELECT substr(output,-2048) FROM job_logs WHERE job_id=j.id)
+                END AS log_tail
+         FROM jobs j WHERE j.id IN (SELECT id FROM recent UNION ALL SELECT id FROM running
+                                    UNION ALL SELECT id FROM finished_logs)
+         ORDER BY j.id DESC",
+    )
+    .fetch_all(pool)
+    .await?;
     let mut jobs: Vec<Value> = rows.into_iter().map(crate::api::row_json).collect();
     for job in &mut jobs {
         job["cancel_requested"] = json!(job["cancel_requested"] == 1);
