@@ -1,0 +1,20 @@
+{
+  "protocol": 1,
+  "runtime": "command",
+  "command": ["python3", "plugin.py"],
+  "id": "python-demo",
+  "name": "Python 参考插件",
+  "version": "1.0.0",
+  "description": "sidecar 运行时示例：宿主存储、HTTP 抓取与事件订阅的最小参考实现",
+  "methods": ["sync", "data", "admin", "export", "events"],
+  "events": ["posts", "comments"],
+  "capabilities": ["storage", "http.fetch"],
+  "fields": [
+    {
+      "key": "fetch_url",
+      "label": "HTTP 抓取地址",
+      "type": "text",
+      "hint": "sync 时经宿主 http.fetch 抓取并把正文前 60 字发为动态"
+    }
+  ]
+}

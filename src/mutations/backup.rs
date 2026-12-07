@@ -30,6 +30,13 @@ pub async fn backup_export(app: &App) -> Result<Value> {
         .into_iter()
         .map(crate::app::row_json)
         .collect::<Vec<_>>();
+    let storage =
+        sqlx::query("SELECT plugin,key,value,updated_at FROM plugin_storage ORDER BY plugin,key")
+            .fetch_all(&app.db)
+            .await?
+            .into_iter()
+            .map(crate::app::row_json)
+            .collect::<Vec<_>>();
     let tombstones = sqlx::query("SELECT * FROM plugin_tombstones ORDER BY plugin,key")
         .fetch_all(&app.db)
         .await?
@@ -59,7 +66,7 @@ pub async fn backup_export(app: &App) -> Result<Value> {
         "app":"mkblog","version":1,"created_at":app.config.now(),
         "settings":settings.into_iter().map(|(key,value)|(key,Value::String(value))).collect::<serde_json::Map<_,_>>(),
         "posts":posts,"articles":articles,"article_revisions":revisions,
-        "tombstones":tombstones,"comments":comments,"uploads":uploads,
+        "tombstones":tombstones,"storage":storage,"comments":comments,"uploads":uploads,
     }))
 }
 
@@ -79,6 +86,7 @@ pub(super) async fn import(app: &App, input: Value) -> Result<Value> {
             "DELETE FROM article_revisions",
             "DELETE FROM comments",
             "DELETE FROM plugin_tombstones",
+            "DELETE FROM plugin_storage",
             "DELETE FROM settings",
         ] {
             sqlx::query(table).execute(&mut *tx).await?;
@@ -131,6 +139,15 @@ pub(super) async fn import(app: &App, input: Value) -> Result<Value> {
                 .bind(revision["updated_at"].as_str().unwrap_or_default())
                 .bind(revision["saved_at"].as_str().unwrap_or_default())
                 .bind(revision["article_id"].as_i64().unwrap_or_default())
+                .execute(&mut *tx)
+                .await?;
+        }
+        for item in input["storage"].as_array().into_iter().flatten() {
+            sqlx::query("INSERT INTO plugin_storage(plugin,key,value,updated_at) VALUES(?,?,?,?)")
+                .bind(item["plugin"].as_str().unwrap_or_default())
+                .bind(item["key"].as_str().unwrap_or_default())
+                .bind(item["value"].as_str().unwrap_or_default())
+                .bind(item["updated_at"].as_str().unwrap_or_default())
                 .execute(&mut *tx)
                 .await?;
         }

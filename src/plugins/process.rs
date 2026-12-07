@@ -92,7 +92,9 @@ pub(super) async fn build(command: &mut Command, ctx: &crate::tasks::Context) ->
 }
 
 pub(super) async fn request(
-    binary: &std::path::Path,
+    program: &str,
+    arguments: &[String],
+    directory: &std::path::Path,
     input: &serde_json::Value,
     stop: &CancellationToken,
     ctx: Option<&crate::tasks::Context>,
@@ -101,9 +103,9 @@ pub(super) async fn request(
     if stop.is_cancelled() {
         bail!("任务已取消");
     }
-    let mut command = Command::new(binary);
-    command.current_dir(binary.parent().unwrap()).env_clear();
-    for name in ["PATH", "LANG", "TZ"] {
+    let mut command = Command::new(program);
+    command.args(arguments).current_dir(directory).env_clear();
+    for name in ["PATH", "LANG", "TZ", "HOME"] {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
@@ -116,7 +118,7 @@ pub(super) async fn request(
         stdin.write_all(&serde_json::to_vec(input)?).await?;
         stdin.write_all(b"\n").await?;
         stdin.flush().await?;
-        let read = async {
+        let read = async move {
             let mut result = None;
             while let Some(bytes) = line(&mut stdout).await? {
                 let event: serde_json::Value =
@@ -127,19 +129,11 @@ pub(super) async fn request(
                             .as_str()
                             .filter(|id| !id.is_empty() && id.len() <= 100)
                             .context("主程序调用编号无效")?;
+                        let method = event["method"].as_str().unwrap_or("");
                         let reply = async {
                             let app = host.context("此阶段不能调用主程序能力")?;
-                            let ctx = ctx.context("模型调用必须在后台任务中执行")?;
-                            if event["method"] != "llm.generate" {
-                                bail!("主程序能力不存在");
-                            }
-                            let plugin = input["plugin"].as_str().context("插件标识缺失")?;
-                            if !input["capabilities"].as_array().is_some_and(|items| {
-                                items.iter().any(|item| item == "llm.generate")
-                            }) {
-                                bail!("插件未声明 llm.generate 能力");
-                            }
-                            crate::llm::generate(app, ctx, plugin, &event["params"]).await
+                            let ctx = ctx.context("主程序能力必须在后台任务中调用")?;
+                            super::host::call(app, ctx, input, method, &event["params"]).await
                         }
                         .await;
                         let reply = match reply {
@@ -170,6 +164,9 @@ pub(super) async fn request(
                     }
                     Some("result") if result.is_none() => {
                         result = Some(event);
+                        // 结果已定：关闭标准输入，通知按循环实现的插件（如参考脚本）退出
+                        drop(stdin);
+                        break;
                     }
                     Some("error") => bail!(
                         "插件执行失败：{}",

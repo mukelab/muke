@@ -1,6 +1,6 @@
-# 独立 Rust 插件
+# 独立插件（进程协议）
 
-插件使用独立 Git 仓库和 Cargo 工程，通过 JSON 协议与 MUKE 通信，无须依赖、重编译或重启主程序。需要 MUKE v0.5.0 或更高版本。
+插件使用独立 Git 仓库，通过 JSON 进程协议与 MUKE 通信，无须重编译主程序或重启。默认使用 Cargo 工程；声明 `runtime: "command"` 的插件以任意语言解释器运行（sidecar 模式），参考实现见 [Python 示例](../examples/python-plugin)。
 
 ## 安装
 
@@ -11,7 +11,9 @@
 
 多插件仓库先点击「扫描仓库」，选择插件子目录，再点击「编译并安装」，任务页可查看日志和取消。成功后刷新页面、填写配置并启用。更新使用「更新并重新编译」；失败或取消保留旧安装。
 
-服务账号需能运行 Git、Rust/Cargo 和 C 编译工具，并访问依赖源或缓存。示例要求 Rust 1.91+；标准运行容器需自行补充编译工具。Cargo 缓存默认位于数据目录的 `runtime/plugin-cargo/`，可用 `CARGO_HOME` 指定。
+服务账号需能运行 Git；Cargo 插件还需要 Rust/Cargo 和 C 编译工具并访问依赖源或缓存（示例要求 Rust 1.91+，Cargo 缓存默认位于数据目录的 `runtime/plugin-cargo/`）。**command 运行时**只要求服务机器上有对应解释器（如 `python3`），安装即打包整个插件目录，无需编译。
+
+command 运行时清单声明 `"runtime": "command"`、`"command": ["python3", "plugin.py"]`：首项为通过 PATH 查找的可执行文件名（禁含路径分隔符），其余参数禁用绝对路径与目录穿越。进程在安装目录内启动，继承 `PATH`、`HOME`、`LANG`、`TZ`。
 
 **仅安装受信任的仓库**：构建脚本和插件拥有服务账号权限，独立进程不是权限沙箱。
 
@@ -53,6 +55,7 @@ frontend/plugin.css   # 可选
 | `data` | `params.query` 为查询参数，`params.admin` 为管理员标识；`result` 为页面数据 |
 | `admin` | `params` 为管理输入；返回 `result` 和可选 `state` |
 | `export` | `result` 返回公开静态数据 `{"items": ..., "meta": ...}` |
+| `events` | 声明事件订阅时由主程序投递：`params.events` 为事件数组（`id`/`resource`/`resource_id`/`operation`/`created_at`）、`params.cursor` 为确认游标；成功后游标推进，失败下轮重投。事件可能重复送达，插件应按 `id` 幂等处理 |
 
 ```json
 {"type":"progress","phase":"同步中","completed":1,"total":10}
@@ -61,11 +64,28 @@ frontend/plugin.css   # 可选
 
 批量任务可在业务 `result` 中返回 `"summary":{"total":3,"succeeded":2,"failed":1}`，任务页据此显示完成数量与部分失败；其他结果可用 `message` 提供简短说明。
 
-失败返回 `{"type":"error","message":"错误原因"}`。单条消息最多 8 MB；同步最长 10 分钟，普通调用 30 秒，编译 30 分钟。取消或超时会终止进程组。
+失败返回 `{"type":"error","message":"错误原因"}`。主程序收到 `result` 后会关闭 stdin，按循环实现的插件应在读到 EOF 后退出。单条消息最多 8 MB；同步最长 10 分钟，普通调用 30 秒，编译 30 分钟。取消或超时会终止进程组。
+
+声明 `"events": ["posts", "comments", "articles"]` 订阅内容事件（须同时实现 `events` 方法）。调度器最多每 5 秒投递一次自上次游标以来的事件批次（每批最多 200 条）。
 
 `posts` 仅供 `sync` 使用，每次最多 1000 条。必填 `key`、`content`；可选 `created_at`（RFC3339）、`link`（HTTP/HTTPS）、`meta`、`images`（最多 16 个远程图片 URL）。主程序负责图片下载、去重、删除记录与入库；失败前已提交的条目保留，同一 `key` 不会重复发布。
 
-`state` 仅在 `sync`、`admin` 成功后保存。插件自行决定 `data`、`export` 公开哪些内容；当前协议不提供插件独立文件数据库。
+`state` 仅在 `sync`、`admin` 成功后保存。插件自行决定 `data`、`export` 公开哪些内容；持久化数据使用 `storage` 宿主能力。
+
+## 宿主能力（host_call）
+
+插件在任意任务方法内输出 `host_call`，从 stdin 读取同 `id` 的 `host_result`。所有方法都要求清单 `capabilities` 声明对应能力，未声明即拒绝：
+
+| 能力 | 方法与说明 |
+| --- | --- |
+| `llm.generate` | 模型生成，见下节 |
+| `storage` | `storage.get/set/delete {key[, value]}`、`storage.list {prefix?, limit?}`：插件命名空间键值存储（单值 ≤ 256 KB，随完整备份导出），键 1–200 字符 |
+| `http.fetch` | `http.fetch {url, headers?, referer?}`：GET 请求（≤ 4 MB，20 秒），返回 `{status, body}`；出站走主程序网络栈（含 SSRF 校验与插件「经代理访问」开关），允许访问本机与内网地址 |
+
+```json
+{"type":"host_call","id":"s1","method":"storage.set","params":{"key":"seen","value":[1,2]}}
+{"type":"host_result","id":"s1","result":{"ok":true}}
+```
 
 ## 公共模型服务
 
@@ -87,4 +107,4 @@ frontend/plugin.css   # 可选
 
 无 JavaScript 页面使用导出结果的 `items.html`，静态动态卡片使用 `meta.html`；主程序会清理 HTML 后嵌入页面。
 
-完整备份包含插件程序、前端、配置与状态，不包含源码和编译缓存。跨架构或系统迁移后需重新编译插件。
+完整备份包含插件程序、前端、配置、状态与插件存储，不包含源码和编译缓存。跨架构或系统迁移后需重新编译 Cargo 插件；command 插件只需目标机器具备同版本解释器。

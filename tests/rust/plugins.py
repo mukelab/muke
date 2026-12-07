@@ -5,6 +5,7 @@ import http.server
 import json
 from pathlib import Path
 import sqlite3
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -59,6 +60,8 @@ def main():
 <entry><link href="https://weibo.com/status/456"/><title>Second weibo</title></entry></feed>'''
                     elif path=='/redirect-image':
                         status=302;headers['Location']='http://127.0.0.1/private-image';body=b''
+                    elif path=='/hostapi':
+                        body=b'{"ok": true, "source": "hostapi"}'
                     elif path=='/private-image':raise AssertionError('SSRF reached fixture')
                     elif path.startswith('/broken'):status=500;body=b'failed'
                     else:
@@ -327,6 +330,33 @@ def main():
             assert admin.call('remove-plugin',{'id':'douban','purge':0})[0]==200
             assert guest.http.open(base+movie['images'][0]['url']).read()==image
             assert admin.call('remove-plugin',{'id':'douban','purge':1})[0]==200
+            # Sidecar 运行时（python 参考）：安装、宿主存储/http.fetch、事件订阅投递
+            sidecar_repo=root/'sidecar-repo'
+            shutil.copytree(ROOT/'examples/python-plugin',sidecar_repo)
+            subprocess.run(['git','init','-q',str(sidecar_repo)],check=True)
+            status,result=admin.call('install-plugin',{'source_kind':'local','source':str(sidecar_repo),'path':''})
+            assert status==200,result
+            assert done(result['task_id'])['state']=='succeeded'
+            assert admin.call('save-plugin',{'id':'python-demo','enabled':1,'values':{'fetch_url':f'http://127.0.0.1:{proxy.server_port}/hostapi','_use_proxy':'1'}})[0]==200
+            task=admin.call('sync-plugin',{'id':'python-demo'})[1]['task_id'];job=done(task)
+            assert job['state']=='succeeded',job
+            with sqlite3.connect(data/'blog.sqlite') as db:
+                rows=db.execute("SELECT source_key,content FROM posts WHERE source='python-demo' ORDER BY id").fetchall()
+            fetch=next((key,content) for key,content in rows if key.startswith('fetch:'))
+            assert 'HTTP 200' in fetch[1] and 'hostapi' in fetch[1],fetch
+            with sqlite3.connect(data/'blog.sqlite') as db:
+                stored=db.execute("SELECT value FROM plugin_storage WHERE plugin='python-demo' AND key='last_fetch'").fetchone()[0]
+            assert 'hostapi' in stored and '"status":200' in stored,stored
+            # 事件订阅：制造一条动态 → 调度器 5s 内投递 → 插件把事件计数写入存储
+            status,result=admin.call('save-post',{'content':'sidecar event trigger'})
+            assert status==200,result
+            trigger=result.get('id') or next(post['id'] for post in admin.call('posts')[1]['posts'] if post['content']=='sidecar event trigger')
+            until(lambda:sqlite3.connect(data/'blog.sqlite').execute("SELECT 1 FROM plugin_storage WHERE plugin='python-demo' AND key='events_seen'").fetchone() is not None,30)
+            with sqlite3.connect(data/'blog.sqlite') as db:
+                seen=db.execute("SELECT value FROM plugin_storage WHERE plugin='python-demo' AND key='events_seen'").fetchone()[0]
+            assert json.loads(seen)['count']>=1,seen
+            if trigger:admin.call("delete-post",{"id":trigger})
+
             assert not (data/'uploads'/cover_name).exists()
             # SSE snapshots reflect durable jobs and stop on logout (no stale admin stream).
             stream=admin.http.open(base+'/api/tasks/events',timeout=5)

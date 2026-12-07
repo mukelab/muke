@@ -3,6 +3,7 @@ mod dms;
 #[path = "../../plugins/douban/backend/mod.rs"]
 mod douban;
 mod feed;
+mod host;
 mod import;
 pub mod install;
 mod process;
@@ -432,6 +433,66 @@ pub async fn save(app: &App, input: &Value) -> Result<Value> {
     tx.commit().await?;
     Ok(json!({"ok":true}))
 }
+/// 按插件 ID 取其生效配置（含通用开关），供宿主能力表使用。
+pub async fn config_of(app: &App, id: &str) -> Result<Settings> {
+    let plugin = app.plugins.get(id)?;
+    Ok(config(plugin.as_ref(), &Settings::load(app).await?))
+}
+
+/// 事件订阅投递：声明了 `events` 的已启用插件，按各自游标批量补投新事件。
+/// 以 PluginSync 任务执行（复用排队/取消/失败语义）；成功后由插件侧推进游标，
+/// 失败不推进即下轮重投。只投内容资源，避免任务事件自激励循环。
+pub async fn dispatch_events(app: &App) -> Result<()> {
+    let settings = Settings::load(app).await?;
+    for plugin in app.plugins.all() {
+        if plugin.installation().is_none() {
+            continue;
+        }
+        let Some(resources) = plugin.manifest()["events"].as_array() else {
+            continue;
+        };
+        if resources.is_empty() {
+            continue;
+        }
+        if !config(plugin.as_ref(), &settings).enabled("_enabled") {
+            continue;
+        }
+        let cursor_key = format!("plugin:{}:events_cursor", plugin.id());
+        let cursor = settings.number(&cursor_key);
+        let names: Vec<String> = resources
+            .iter()
+            .filter_map(|value| value.as_str().map(str::to_owned))
+            .collect();
+        let rows: Vec<(i64, String, String, String, String)> = sqlx::query_as(
+            "SELECT id,resource,resource_id,operation,created_at FROM events WHERE id>? AND resource IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT 200",
+        )
+        .bind(cursor)
+        .bind(json!(names).to_string())
+        .fetch_all(&app.db)
+        .await?;
+        let Some(last) = rows.last().map(|row| row.0) else {
+            continue;
+        };
+        let events: Vec<Value> = rows
+            .into_iter()
+            .map(|(id, resource, resource_id, operation, created_at)| {
+                json!({"id": id, "resource": resource, "resource_id": resource_id, "operation": operation, "created_at": created_at})
+            })
+            .collect();
+        let id = plugin.id().to_owned();
+        crate::tasks::submit(
+            &app.tasks,
+            &crate::tasks::Task::PluginSync {
+                plugin: id,
+                params: json!({"events": events, "cursor": last}),
+            },
+        )
+        .await
+        .map_err(crate::tasks::api_error)?;
+    }
+    Ok(())
+}
+
 pub async fn enabled(app: &App, id: &str) -> Result<Arc<dyn Plugin>> {
     let plugin = app.plugins.get(id)?;
     if !config(plugin.as_ref(), &Settings::load(app).await?).enabled("_enabled") {

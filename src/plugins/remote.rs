@@ -25,6 +25,34 @@ impl Remote {
             .any(|value| value == method)
     }
 
+    /// sidecar（runtime: command）以 PATH 可执行文件 + 参数启动；cargo 产物为单一二进制。
+    fn command(&self) -> (String, Vec<String>) {
+        if self.manifest["runtime"] == "command" {
+            let mut parts = self.manifest["command"]
+                .as_array()
+                .and_then(|items| {
+                    items
+                        .iter()
+                        .map(|item| item.as_str().map(str::to_owned))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .unwrap_or_default();
+            if parts.is_empty() {
+                return (
+                    self.directory.join("plugin").to_string_lossy().into_owned(),
+                    Vec::new(),
+                );
+            }
+            let program = parts.remove(0);
+            (program, parts)
+        } else {
+            (
+                self.directory.join("plugin").to_string_lossy().into_owned(),
+                Vec::new(),
+            )
+        }
+    }
+
     async fn invoke(
         &self,
         app: &App,
@@ -44,8 +72,11 @@ impl Remote {
             "config":super::config(self, &settings).0,
             "state":if state.is_empty() { Value::Null } else { serde_json::from_str::<Value>(&state)? },
         });
+        let (program, arguments) = self.command();
         process::request(
-            &self.directory.join("plugin"),
+            &program,
+            &arguments,
+            &self.directory,
             &input,
             ctx.map(|ctx| &ctx.stop).unwrap_or(&app.shutdown),
             ctx,
@@ -67,8 +98,11 @@ impl Remote {
         stop: &CancellationToken,
         ctx: Option<&tasks::Context>,
     ) -> Result<()> {
+        let (program, arguments) = self.command();
         let response = process::request(
-            &self.directory.join("plugin"),
+            &program,
+            &arguments,
+            &self.directory,
             &json!({"protocol":1,"method":"check","params":{},"config":{},"state":null}),
             stop,
             ctx,
@@ -123,6 +157,19 @@ impl Plugin for Remote {
     }
 
     async fn sync(&self, app: &App, ctx: &tasks::Context, params: Value) -> Result<Value> {
+        // 事件投递批次：路由到 events 方法，成功后推进游标（失败不推进即重投）
+        if let Some(batch) = params.get("events").and_then(Value::as_array) {
+            let cursor = params["cursor"].as_i64().context("事件批次缺少游标")?;
+            let response = self
+                .invoke(app, "events", params.clone(), Some(ctx))
+                .await?;
+            sqlx::query("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+                .bind(format!("plugin:{}:events_cursor", self.id()))
+                .bind(cursor.to_string())
+                .execute(&app.db)
+                .await?;
+            return Ok(json!({"handled": batch.len(), "plugin_result": response["result"]}));
+        }
         let response = self.invoke(app, "sync", params, Some(ctx)).await?;
         let posts: Vec<Post> =
             serde_json::from_value(response.get("posts").cloned().unwrap_or(json!([])))

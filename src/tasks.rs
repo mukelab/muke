@@ -283,6 +283,7 @@ pub async fn run(app: App, root: PathBuf, stop: CancellationToken) -> Result<()>
         }
         if tokio::time::Instant::now() >= schedule_at {
             schedule(&app).await?;
+            crate::plugins::dispatch_events(&app).await?;
             if crate::deploy::due(&app.tasks).await? {
                 submit(&app.tasks, &Task::Deploy {}).await?;
             }

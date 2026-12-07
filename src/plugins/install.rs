@@ -29,10 +29,40 @@ pub(super) fn manifest(value: &Value) -> Result<()> {
     if value["protocol"] != 1 {
         bail!("插件协议版本不受支持，需要 protocol: 1");
     }
-    for key in ["id", "binary"] {
-        if !value[key].as_str().is_some_and(identifier) {
-            bail!("插件 {key} 必须为 1–64 位小写字母、数字、连字符或下划线");
+    let runtime = match value["runtime"].as_str() {
+        None | Some("cargo") => "cargo",
+        Some("command") => "command",
+        _ => bail!("插件运行时只支持 cargo 或 command"),
+    };
+    if runtime == "command" {
+        // sidecar 模式：任意语言进程，无需编译；命令在安装目录内以 PATH 查找可执行文件
+        let command = value["command"]
+            .as_array()
+            .context("command 运行时必须声明 command 数组")?;
+        if command.is_empty() || command.len() > 16 {
+            bail!("command 必须为 1–16 个参数");
         }
+        for (index, argument) in command.iter().enumerate() {
+            let argument = argument.as_str().context("command 参数必须为文本")?;
+            if argument.is_empty()
+                || argument.len() > 500
+                || argument.contains('\\')
+                || argument.starts_with('/')
+                || argument.contains("../")
+                || (index == 0 && argument.contains('/'))
+            {
+                bail!("command 参数无效（可执行文件走 PATH 查找，参数禁用绝对路径与目录穿越）");
+            }
+        }
+    } else {
+        for key in ["id", "binary"] {
+            if !value[key].as_str().is_some_and(identifier) {
+                bail!("插件 {key} 必须为 1–64 位小写字母、数字、连字符或下划线");
+            }
+        }
+    }
+    if !value["id"].as_str().is_some_and(identifier) {
+        bail!("插件 id 必须为 1–64 位小写字母、数字、连字符或下划线");
     }
     if !value["name"]
         .as_str()
@@ -50,11 +80,25 @@ pub(super) fn manifest(value: &Value) -> Result<()> {
     let methods = value["methods"]
         .as_array()
         .context("插件必须声明 methods 数组")?;
-    if methods
-        .iter()
-        .any(|method| !matches!(method.as_str(), Some("sync" | "data" | "admin" | "export")))
-    {
+    if methods.iter().any(|method| {
+        !matches!(
+            method.as_str(),
+            Some("sync" | "data" | "admin" | "export" | "events")
+        )
+    }) {
         bail!("插件声明了不受支持的方法");
+    }
+    if let Some(events) = value.get("events")
+        && !events.as_array().is_some_and(|items| {
+            items
+                .iter()
+                .all(|item| matches!(item.as_str(), Some("posts" | "comments" | "articles")))
+        })
+    {
+        bail!("插件事件订阅只支持 posts、comments、articles 资源");
+    }
+    if value.get("events").is_some() && !methods.iter().any(|method| method == "events") {
+        bail!("声明事件订阅的插件必须实现 events 方法");
     }
     if let Some(collections) = value.get("record_collections") {
         let mut names = std::collections::HashSet::new();
@@ -81,9 +125,13 @@ pub(super) fn manifest(value: &Value) -> Result<()> {
         bail!("独立插件不能映射主程序配置键");
     }
     if let Some(capabilities) = value.get("capabilities")
-        && !capabilities
-            .as_array()
-            .is_some_and(|items| items.iter().all(|item| item == "llm.generate"))
+        && !capabilities.as_array().is_some_and(|items| {
+            items.iter().all(|item| {
+                super::host::CAPABILITIES
+                    .iter()
+                    .any(|allowed| item == *allowed)
+            })
+        })
     {
         bail!("插件主程序能力声明无效");
     }
@@ -413,53 +461,73 @@ pub async fn run(
     {
         bail!("插件页面路由已被占用");
     }
-    if !repository.join("Cargo.toml").is_file() || !repository.join("Cargo.lock").is_file() {
-        bail!("插件仓库必须包含独立的 Cargo.toml 和 Cargo.lock");
-    }
-    ctx.progress("编译插件", 1, Some(4)).await?;
-    let target = ctx.directory.join("target");
-    let temporary = ctx.directory.join("tmp");
-    tokio::fs::create_dir(&temporary).await?;
-    let mut command = Command::new("cargo");
-    command
-        .current_dir(&repository)
-        .env("TMPDIR", &temporary)
-        .env(
-            "CARGO_HOME",
-            std::env::var_os("CARGO_HOME")
-                .unwrap_or_else(|| app.data.join("runtime/plugin-cargo").into_os_string()),
-        )
-        .args([
-            "build",
-            "--release",
-            "--locked",
-            "--bin",
-            description["binary"].as_str().unwrap(),
-            "--target-dir",
-        ])
-        .arg(&target);
-    process::build(&mut command, ctx).await?;
     let stage = ctx.directory.join("package");
     tokio::fs::create_dir(&stage).await?;
-    tokio::fs::copy(
-        target
-            .join("release")
-            .join(description["binary"].as_str().unwrap()),
-        stage.join("plugin"),
-    )
-    .await?;
-    if let Some(frontend) = description.get("frontend") {
-        let src = repository.join("frontend");
-        for field in ["module", "style"] {
-            if let Some(file) = frontend[field].as_str()
-                && !src.join(file).is_file()
-            {
-                bail!("插件缺少声明的前端文件：{file}");
+    if description["runtime"] == "command" {
+        // sidecar：无需编译，整个插件目录即运行时（脚本、依赖清单等随仓库分发）
+        ctx.progress("打包插件", 1, Some(4)).await?;
+        let stop = ctx.stop.clone();
+        let repository_copy = repository.clone();
+        let stage_copy = stage.clone();
+        tokio::task::spawn_blocking(move || copy_tree(&repository_copy, &stage_copy, &stop))
+            .await??;
+        if let Some(frontend) = description.get("frontend") {
+            let src = repository.join("frontend");
+            for field in ["module", "style"] {
+                if let Some(file) = frontend[field].as_str()
+                    && !src.join(file).is_file()
+                {
+                    bail!("插件缺少声明的前端文件：{file}");
+                }
             }
         }
-        let dest = stage.join("frontend");
-        let stop = ctx.stop.clone();
-        tokio::task::spawn_blocking(move || copy_tree(&src, &dest, &stop)).await??;
+    } else {
+        if !repository.join("Cargo.toml").is_file() || !repository.join("Cargo.lock").is_file() {
+            bail!("插件仓库必须包含独立的 Cargo.toml 和 Cargo.lock");
+        }
+        ctx.progress("编译插件", 1, Some(4)).await?;
+        let target = ctx.directory.join("target");
+        let temporary = ctx.directory.join("tmp");
+        tokio::fs::create_dir(&temporary).await?;
+        let mut command = Command::new("cargo");
+        command
+            .current_dir(&repository)
+            .env("TMPDIR", &temporary)
+            .env(
+                "CARGO_HOME",
+                std::env::var_os("CARGO_HOME")
+                    .unwrap_or_else(|| app.data.join("runtime/plugin-cargo").into_os_string()),
+            )
+            .args([
+                "build",
+                "--release",
+                "--locked",
+                "--bin",
+                description["binary"].as_str().unwrap(),
+                "--target-dir",
+            ])
+            .arg(&target);
+        process::build(&mut command, ctx).await?;
+        tokio::fs::copy(
+            target
+                .join("release")
+                .join(description["binary"].as_str().unwrap()),
+            stage.join("plugin"),
+        )
+        .await?;
+        if let Some(frontend) = description.get("frontend") {
+            let src = repository.join("frontend");
+            for field in ["module", "style"] {
+                if let Some(file) = frontend[field].as_str()
+                    && !src.join(file).is_file()
+                {
+                    bail!("插件缺少声明的前端文件：{file}");
+                }
+            }
+            let dest = stage.join("frontend");
+            let stop = ctx.stop.clone();
+            tokio::task::spawn_blocking(move || copy_tree(&src, &dest, &stop)).await??;
+        }
     }
     let generation = crate::auth::random_token()?;
     let installation = json!({"kind":kind,"source":source,"path":path,"generation":generation});
@@ -545,5 +613,22 @@ mod tests {
         let mut invalid = template;
         invalid["setting_keys"] = json!({"enabled":"admin_password"});
         assert!(manifest(&invalid).is_err());
+        // sidecar 运行时与事件订阅校验
+        let python: Value =
+            serde_json::from_str(include_str!("../../examples/python-plugin/plugin.json")).unwrap();
+        manifest(&python).unwrap();
+        let mut sidecar = python.clone();
+        sidecar["command"] = json!(["./plugin.py"]);
+        assert!(manifest(&sidecar).is_err(), "可执行文件禁用路径分隔符");
+        sidecar["command"] = json!(["python3", "../escape.py"]);
+        assert!(manifest(&sidecar).is_err(), "参数禁用目录穿越");
+        sidecar["command"] = json!(["python3", "/abs/plugin.py"]);
+        assert!(manifest(&sidecar).is_err(), "参数禁用绝对路径");
+        sidecar["command"] = json!(["python3", "plugin.py"]);
+        sidecar["events"] = json!(["tasks"]);
+        assert!(manifest(&sidecar).is_err(), "事件订阅资源白名单");
+        sidecar["events"] = json!(["posts"]);
+        sidecar["methods"] = json!(["sync"]);
+        assert!(manifest(&sidecar).is_err(), "订阅事件必须实现 events 方法");
     }
 }
