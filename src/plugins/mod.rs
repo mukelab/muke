@@ -209,6 +209,16 @@ pub fn config(plugin: &dyn Plugin, settings: &Settings) -> Settings {
             use_proxy.into()
         },
     );
+    // 通用插件限额：每日模型 token 上限（0 = 不限）
+    let quota = settings.get(&setting_key(plugin, "llm_daily_tokens"));
+    values.insert(
+        "_llm_daily_tokens".into(),
+        if quota.is_empty() {
+            "0".into()
+        } else {
+            quota.into()
+        },
+    );
     for field in plugin.manifest()["fields"]
         .as_array()
         .expect("plugin fields")
@@ -297,6 +307,16 @@ pub async fn admin_list(app: &App) -> Result<Value> {
             "hint": "开启后此插件的订阅与图片抓取经由站点设置中的 HTTP 代理；需先配置全局代理",
             "generic": true,
             "value": config.get("_use_proxy"),
+        }));
+        item["fields"].as_array_mut().unwrap().push(json!({
+            "key": "_llm_daily_tokens",
+            "label": "每日模型 token 上限",
+            "type": "number",
+            "min": 0,
+            "max": 100_000_000,
+            "hint": "该插件每日可消耗的模型 token 总量（输入+输出）；0 表示不限",
+            "generic": true,
+            "value": config.get("_llm_daily_tokens"),
         }));
         let prefix = format!("plugin:{}:", plugin.id());
         item["enabled"] = json!(config.enabled("_enabled"));
@@ -404,6 +424,27 @@ pub async fn save(app: &App, input: &Value) -> Result<Value> {
             }
         }
         changes.push((setting_key(plugin.as_ref(), "use_proxy"), raw));
+    }
+    // 通用字段 _llm_daily_tokens：每日模型 token 限额（0 = 不限）
+    if let Some(value) = values.get("_llm_daily_tokens") {
+        let raw = match value {
+            Value::String(s) => s.trim().to_owned(),
+            Value::Number(n) => n.to_string(),
+            _ => return Err(Error::invalid("插件设置格式无效")),
+        };
+        let quota = if raw.is_empty() {
+            0
+        } else {
+            raw.parse::<i64>()
+                .map_err(|_| Error::invalid("每日模型限额必须为整数"))?
+        };
+        if !(0..=100_000_000).contains(&quota) {
+            return Err(Error::invalid("每日模型限额需在 0–100000000 之间"));
+        }
+        changes.push((
+            setting_key(plugin.as_ref(), "llm_daily_tokens"),
+            quota.to_string(),
+        ));
     }
     if let Some(enabled) = input.get("enabled") {
         changes.push((

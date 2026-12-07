@@ -2,8 +2,10 @@
 
 ## 未发布
 
+- **插件模型配额与用量**：插件配置面板新增通用「每日模型 token 上限」（输入+输出，0 不限），达限后当日拒绝调用（无消耗不记账）；后台「模型」页新增「插件用量」按插件聚合成功调用与 token 消耗。
 - **模型工具回调桥（agent 能力）**：插件在 `llm.generate` 中声明 `tools` 后，模型发起的工具调用经核心路由回插件执行（`tool_call`/`tool_result` 协议消息），结果回填继续生成直到终态——插件即工具，muke 成为智能体宿主。三协议（Responses/Chat Completions/Anthropic）归一化支持，最多 8 轮，调用轨迹随结果返回；工具执行中插件可继续发起普通宿主调用。需声明 `llm.tools` 能力。
 - **Node.js 参考插件**：`examples/node-plugin`，与 Python 版能力对等（sidecar、宿主存储/HTTP、工具回调）。
+- **界面双轨定界**：文档明确插件 UI 的两条轨道（声明式描述 / 插件自渲染 web component）及选择准则，声明式协议不再向通用 UI 框架演进。
 - **插件平台化（进程协议 v1 扩展）**：
   - sidecar 运行时——`runtime: "command"` 声明任意语言解释器启动（如 Python），安装免编译即打包；附完整参考实现 `examples/python-plugin`
   - 宿主能力表——`host_call` 从单方法扩展为版本化分发：新增 `storage.get/set/delete/list`（插件命名空间键值存储，随备份导出）与 `http.fetch`（走主程序网络栈：SSRF 校验、插件级代理开关、允许内网），均需 capabilities 声明

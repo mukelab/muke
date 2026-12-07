@@ -28,9 +28,42 @@ pub async fn list(app: &App) -> Result<Value> {
         .await?;
     let calls = sqlx::query("SELECT id,profile_id,plugin,task_id,model,status,input_tokens,output_tokens,created_at FROM llm_calls ORDER BY id DESC LIMIT 50")
         .fetch_all(&app.db).await?.into_iter().map(crate::api::row_json).collect::<Vec<_>>();
-    Ok(
-        json!({"profiles":profiles.into_iter().map(|p| json!({"id":p.id,"name":p.name,"protocol":p.protocol,"base_url":p.base_url,"model":p.model,"max_tokens":p.max_tokens,"has_key":!p.api_key.is_empty()})).collect::<Vec<_>>(),"calls":calls}),
+    let usage: Vec<(String, i64, i64, i64)> = sqlx::query_as(
+        "SELECT plugin, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0) FROM llm_calls WHERE status='succeeded' AND plugin<>'' GROUP BY plugin ORDER BY 3+4 DESC",
     )
+    .fetch_all(&app.db)
+    .await?;
+    Ok(json!({
+        "profiles":profiles.into_iter().map(|p| json!({"id":p.id,"name":p.name,"protocol":p.protocol,"base_url":p.base_url,"model":p.model,"max_tokens":p.max_tokens,"has_key":!p.api_key.is_empty()})).collect::<Vec<_>>(),
+        "calls":calls,
+        "by_plugin":usage.into_iter().map(|(plugin,calls,input,output)| json!({
+            "plugin":plugin,"calls":calls,"input_tokens":input,"output_tokens":output,"total_tokens":input+output
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+/// 每日配额检查：settings 里 plugin:<id>:llm_daily_tokens > 0 时，
+/// 当日已成功消耗（输入+输出）达到上限即拒绝调用。
+async fn enforce_quota(app: &App, plugin: &str) -> anyhow::Result<()> {
+    let quota: i64 = sqlx::query_scalar("SELECT value FROM settings WHERE key=?")
+        .bind(format!("plugin:{plugin}:llm_daily_tokens"))
+        .fetch_optional(&app.db)
+        .await?
+        .and_then(|value: String| value.parse().ok())
+        .unwrap_or(0);
+    if quota <= 0 {
+        return Ok(());
+    }
+    let used: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM llm_calls WHERE plugin=? AND status='succeeded' AND date(created_at)=date('now')",
+    )
+    .bind(plugin)
+    .fetch_one(&app.db)
+    .await?;
+    if used >= quota {
+        bail!("已达到该插件今日模型配额（{used}/{quota} tokens），明天恢复或上调限额");
+    }
+    Ok(())
 }
 
 pub async fn save(app: &App, input: &Value) -> Result<Value> {
@@ -501,6 +534,7 @@ pub async fn generate_with_tools(
             bail!("工具声明需含 name 与 parameters 对象");
         }
     }
+    enforce_quota(app, plugin).await?;
     let profile = sqlx::query_as::<_, Profile>("SELECT * FROM llm_profiles WHERE id=?")
         .bind(id)
         .fetch_optional(&app.db)
@@ -596,6 +630,7 @@ pub async fn generate(
     if instructions.len() > 20_000 || input.len() > 200_000 || input.trim().is_empty() {
         bail!("模型输入为空或超出大小限制");
     }
+    enforce_quota(app, plugin).await?;
     let profile = sqlx::query_as::<_, Profile>("SELECT * FROM llm_profiles WHERE id=?")
         .bind(id)
         .fetch_optional(&app.db)

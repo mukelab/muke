@@ -202,6 +202,19 @@ def main():
             timeout_gate.set()
             assert done(sync(profile('responses','after-timeout'),'other'))['state']=='succeeded'
             print('PASS: actual request timeout, failed-call recording and permit recovery',flush=True)
+            # 每日配额：把 hello 限额压到已用量之下 → 后续调用被拒；聚合视图出现用量
+            usage=next(u for u in admin.call('llm-profiles')[1]['by_plugin'] if u['plugin']=='hello')
+            assert usage['total_tokens']>0,usage
+            limit=max(1,usage['total_tokens']//2)
+            assert admin.call('save-plugin',{'id':'hello','values':{'_llm_daily_tokens':limit}})[0]==200
+            quota_task=sync(profile('responses','quota-limited'))
+            outcome=done(quota_task)
+            assert outcome['state']=='failed' and '配额' in outcome['error'],outcome
+            # 被拒调用未消耗额度，不产生调用记录（拒绝原因在任务错误里可查）
+            assert not any(c['task_id']==quota_task for c in admin.call('llm-profiles')[1]['calls'])
+            assert admin.call('save-plugin',{'id':'hello','values':{'_llm_daily_tokens':0}})[0]==200
+            assert done(sync(profile('responses','quota-lifted')))['state']=='succeeded'
+            print('PASS: per-plugin daily quota enforcement and usage aggregation',flush=True)
             print('PASS: model protocols, private credentials, usage, nested plugin discovery/install, host calls, failures and cancellation')
         finally:
             gate.set();timeout_gate.set()
