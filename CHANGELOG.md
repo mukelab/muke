@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- **模型流式输出**：`llm.generate` 请求带 `"stream": true` 时走 SSE——文本增量实时进任务日志（任务页可见生成过程），流结束后重建等效响应统一解析；三协议与工具轮次均支持（network 层新增分块旁路 `request_tap`）。
 - **插件模型配额与用量**：插件配置面板新增通用「每日模型 token 上限」（输入+输出，0 不限），达限后当日拒绝调用（无消耗不记账）；后台「模型」页新增「插件用量」按插件聚合成功调用与 token 消耗。
 - **模型工具回调桥（agent 能力）**：插件在 `llm.generate` 中声明 `tools` 后，模型发起的工具调用经核心路由回插件执行（`tool_call`/`tool_result` 协议消息），结果回填继续生成直到终态——插件即工具，muke 成为智能体宿主。三协议（Responses/Chat Completions/Anthropic）归一化支持，最多 8 轮，调用轨迹随结果返回；工具执行中插件可继续发起普通宿主调用。需声明 `llm.tools` 能力。
 - **Node.js 参考插件**：`examples/node-plugin`，与 Python 版能力对等（sidecar、宿主存储/HTTP、工具回调）。

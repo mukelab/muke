@@ -259,7 +259,7 @@ fn payload(
     instructions: &str,
     input: &str,
 ) -> (String, Vec<(String, String)>, Value) {
-    payload_round(profile, instructions, input, None, &[])
+    payload_round(profile, instructions, input, None, &[], false)
 }
 
 /// 单轮请求载荷：input 为首轮材料，transcript 为工具轮次追加的协议原生消息。
@@ -271,6 +271,7 @@ fn payload_round(
     input: &str,
     tools: Option<&[Value]>,
     transcript: &[Value],
+    stream: bool,
 ) -> (String, Vec<(String, String)>, Value) {
     let mut headers = vec![("Content-Type".into(), "application/json".into())];
     let (path, mut body) = match profile.protocol.as_str() {
@@ -321,6 +322,13 @@ fn payload_round(
             })).collect::<Vec<_>>()),
             _ => unreachable!(),
         };
+    }
+    if stream {
+        body["stream"] = json!(true);
+        if profile.protocol == "chat_completions" {
+            // 末尾 chunk 附带用量；不支持的兼容端点按 0 记账
+            body["stream_options"] = json!({"include_usage": true});
+        }
     }
     if profile.protocol != "anthropic" {
         headers.push((
@@ -501,6 +509,255 @@ fn response(protocol: &str, value: &Value) -> anyhow::Result<Value> {
     Ok(json!({"text":text,"usage":{"input_tokens":input,"output_tokens":output}}))
 }
 
+/// 单次模型请求：流式经 tap 旁路消费 SSE（增量进任务日志）并重建等效响应；
+/// 非流式保留 429/5xx 重试。
+async fn model_call(
+    app: &App,
+    ctx: &tasks::Context,
+    profile: &Profile,
+    address: &str,
+    headers: &[(String, String)],
+    body: &Value,
+    stream: bool,
+) -> anyhow::Result<Value> {
+    if stream {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let consumer = consume_stream(&mut rx, ctx, &profile.protocol);
+        let request = app.network.request_tap(
+            address,
+            "POST",
+            headers,
+            Some(serde_json::to_vec(body)?),
+            None,
+            Duration::from_secs(300),
+            true,
+            2 * 1024 * 1024,
+            &ctx.stop,
+            Some(tx),
+        );
+        let (accumulated, outcome) = tokio::join!(consumer, request);
+        let acc = accumulated?;
+        let (status, _) = outcome?;
+        if !(200..300).contains(&status) {
+            bail!("模型服务返回 HTTP {status}，请检查配置或额度");
+        }
+        return reassemble(&profile.protocol, &acc.events);
+    }
+    for attempt in 0..3 {
+        let (status, bytes) = app
+            .network
+            .request(
+                address,
+                "POST",
+                headers,
+                Some(serde_json::to_vec(body)?),
+                None,
+                Duration::from_secs(120),
+                true,
+                2 * 1024 * 1024,
+                &ctx.stop,
+            )
+            .await?;
+        if (status == 429 || (500..600).contains(&status)) && attempt < 2 {
+            tokio::select! { _=ctx.stop.cancelled()=>bail!("任务已取消"), _=tokio::time::sleep(Duration::from_secs(2 << attempt))=>{} }
+            continue;
+        }
+        if !(200..300).contains(&status) {
+            bail!("模型服务返回 HTTP {status}，请检查配置或额度");
+        }
+        return serde_json::from_slice(&bytes).context("模型服务没有返回 JSON");
+    }
+    unreachable!()
+}
+
+/// 流式累积：SSE 行解析、增量文本节流进任务日志、完整事件收集。
+struct StreamAccum {
+    line: String,
+    events: Vec<Value>,
+    pending: String,
+}
+
+async fn consume_stream(
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
+    ctx: &tasks::Context,
+    protocol: &str,
+) -> anyhow::Result<StreamAccum> {
+    let mut acc = StreamAccum {
+        line: String::new(),
+        events: Vec::new(),
+        pending: String::new(),
+    };
+    while let Some(chunk) = rx.recv().await {
+        if ctx.stop.is_cancelled() {
+            bail!("任务已取消");
+        }
+        acc.line.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(position) = acc.line.find('\n') {
+            let line: String = acc.line.drain(..=position).collect();
+            let Some(payload) = line
+                .trim_end_matches(['\r', '\n'])
+                .strip_prefix("data:")
+                .map(str::trim)
+            else {
+                continue;
+            };
+            if payload.is_empty() || payload == "[DONE]" {
+                continue;
+            }
+            let Ok(event) = serde_json::from_str::<Value>(payload) else {
+                continue;
+            };
+            if let Some(delta) = stream_delta(protocol, &event) {
+                acc.pending.push_str(delta);
+            }
+            acc.events.push(event);
+            if acc.pending.chars().count() >= 240 {
+                let flush = std::mem::take(&mut acc.pending);
+                ctx.log(&format!("{flush}\n")).await?;
+            }
+        }
+    }
+    if !acc.pending.trim().is_empty() {
+        let flush = std::mem::take(&mut acc.pending);
+        ctx.log(&format!("{flush}\n")).await?;
+    }
+    Ok(acc)
+}
+
+/// 各协议流式事件的文本增量。
+fn stream_delta<'a>(protocol: &str, event: &'a Value) -> Option<&'a str> {
+    match protocol {
+        "responses" => (event["type"] == "response.output_text.delta")
+            .then(|| event["delta"].as_str())
+            .flatten(),
+        "chat_completions" => event["choices"][0]["delta"]["content"].as_str(),
+        "anthropic" => (event["type"] == "content_block_delta"
+            && event["delta"]["type"] == "text_delta")
+            .then(|| event["delta"]["text"].as_str())
+            .flatten(),
+        _ => None,
+    }
+}
+
+/// 把流式事件序列重建为等效的非流式响应，供 response()/round() 统一解析。
+fn reassemble(protocol: &str, events: &[Value]) -> anyhow::Result<Value> {
+    match protocol {
+        "responses" => {
+            let completed = events
+                .iter()
+                .find(|event| event["type"] == "response.completed")
+                .context("模型流式响应缺少完成事件")?;
+            Ok(completed["response"].clone())
+        }
+        "chat_completions" => {
+            let mut text = String::new();
+            let mut finish = Value::Null;
+            let mut usage = json!({"prompt_tokens": 0, "completion_tokens": 0});
+            let mut tools: Vec<Value> = Vec::new();
+            for event in events {
+                let choice = &event["choices"][0];
+                if let Some(delta) = choice["delta"]["content"].as_str() {
+                    text.push_str(delta);
+                }
+                if let Some(reason) = choice["finish_reason"].as_str() {
+                    finish = json!(reason);
+                }
+                if event["usage"].is_object() {
+                    usage = event["usage"].clone();
+                }
+                for call in choice["delta"]["tool_calls"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
+                    let index = call["index"].as_u64().unwrap_or(0) as usize;
+                    while tools.len() <= index {
+                        tools.push(json!({"id":"","type":"function","function":{"name":"","arguments":""}}));
+                    }
+                    let slot = &mut tools[index];
+                    if let Some(id) = call["id"].as_str() {
+                        slot["id"] = json!(id);
+                    }
+                    if let Some(name) = call["function"]["name"].as_str() {
+                        slot["function"]["name"] = json!(name);
+                    }
+                    if let Some(part) = call["function"]["arguments"].as_str() {
+                        let joined = format!(
+                            "{}{}",
+                            slot["function"]["arguments"].as_str().unwrap_or_default(),
+                            part
+                        );
+                        slot["function"]["arguments"] = json!(joined);
+                    }
+                }
+            }
+            let mut message =
+                json!({"content": if text.is_empty() { Value::Null } else { json!(text) }});
+            if !tools.is_empty() {
+                message["tool_calls"] = json!(tools);
+            }
+            Ok(json!({"choices":[{"finish_reason":finish,"message":message}],"usage":usage}))
+        }
+        "anthropic" => {
+            let mut text = String::new();
+            let mut blocks: Vec<(usize, Value, String)> = Vec::new();
+            let mut stop_reason = Value::Null;
+            let mut usage = json!({"input_tokens": 0, "output_tokens": 0});
+            for event in events {
+                match event["type"].as_str() {
+                    Some("message_start") => {
+                        if event["message"]["usage"].is_object() {
+                            usage["input_tokens"] =
+                                event["message"]["usage"]["input_tokens"].clone();
+                        }
+                    }
+                    Some("content_block_start") => {
+                        let block = &event["content_block"];
+                        if block["type"] == "tool_use" {
+                            blocks.push((
+                                event["index"].as_u64().unwrap_or(0) as usize,
+                                block.clone(),
+                                String::new(),
+                            ));
+                        }
+                    }
+                    Some("content_block_delta") => {
+                        if event["delta"]["type"] == "text_delta"
+                            && let Some(part) = event["delta"]["text"].as_str()
+                        {
+                            text.push_str(part);
+                        }
+                        if event["delta"]["type"] == "input_json_delta" {
+                            let index = event["index"].as_u64().unwrap_or(0) as usize;
+                            if let Some(slot) = blocks.iter_mut().find(|(i, _, _)| *i == index) {
+                                slot.2.push_str(
+                                    event["delta"]["partial_json"].as_str().unwrap_or_default(),
+                                );
+                            }
+                        }
+                    }
+                    Some("message_delta") => {
+                        if let Some(reason) = event["delta"]["stop_reason"].as_str() {
+                            stop_reason = json!(reason);
+                        }
+                        if event["usage"]["output_tokens"].is_i64() {
+                            usage["output_tokens"] = event["usage"]["output_tokens"].clone();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut content = vec![json!({"type":"text","text":text})];
+            for (_, mut block, input) in blocks {
+                block["input"] = serde_json::from_str::<Value>(&input).unwrap_or(json!({}));
+                content.push(block);
+            }
+            Ok(json!({"stop_reason":stop_reason,"content":content,"usage":usage}))
+        }
+        _ => unreachable!(),
+    }
+}
+
 /// 工具执行桥：宿主把归一化工具调用交给插件执行，取回 JSON 结果。
 #[async_trait::async_trait]
 pub trait ToolBridge: Send {
@@ -520,6 +777,7 @@ pub async fn generate_with_tools(
     let instructions = params["instructions"].as_str().context("缺少分析提示词")?;
     let input = params["input"].as_str().context("缺少分析材料")?;
     let tools = params["tools"].as_array().context("缺少工具声明")?;
+    let stream = params["stream"] == true;
     if instructions.len() > 20_000 || input.len() > 200_000 || input.trim().is_empty() {
         bail!("模型输入为空或超出大小限制");
     }
@@ -562,12 +820,8 @@ pub async fn generate_with_tools(
         for _round_index in 0..8 {
             ctx.check()?;
             let (address, headers, body) =
-                payload_round(&profile, instructions, input, Some(tools), &transcript);
-            let (status, bytes) = app.network.request(&address,"POST",&headers,Some(serde_json::to_vec(&body)?),None,Duration::from_secs(120),true,2*1024*1024,&ctx.stop).await?;
-            if !(200..300).contains(&status) {
-                bail!("模型服务返回 HTTP {status}，请检查配置或额度");
-            }
-            let value: Value = serde_json::from_slice(&bytes).context("模型服务没有返回 JSON")?;
+                payload_round(&profile, instructions, input, Some(tools), &transcript, stream);
+            let value = model_call(app, ctx, &profile, &address, &headers, &body, stream).await?;
             match round(&profile.protocol, &value)? {
                 Round::Done { text, usage } => {
                     total_input += usage.0;
@@ -627,6 +881,7 @@ pub async fn generate(
     let id = params["profile"].as_i64().context("请选择模型配置")?;
     let instructions = params["instructions"].as_str().context("缺少分析提示词")?;
     let input = params["input"].as_str().context("缺少分析材料")?;
+    let stream = params["stream"] == true;
     if instructions.len() > 20_000 || input.len() > 200_000 || input.trim().is_empty() {
         bail!("模型输入为空或超出大小限制");
     }
@@ -646,21 +901,13 @@ pub async fn generate(
     ctx.log(&format!("模型调用：{} / {}\n", profile.name, profile.model))
         .await?;
     let result = async {
-        let (address,headers,body) = payload(&profile,instructions,input);
-        for attempt in 0..3 {
-            let (status,bytes) = app.network.request(&address,"POST",&headers,Some(serde_json::to_vec(&body)?),None,Duration::from_secs(120),true,2*1024*1024,&ctx.stop).await?;
-            if (status == 429 || (500..600).contains(&status)) && attempt < 2 {
-                tokio::select! { _=ctx.stop.cancelled()=>bail!("任务已取消"), _=tokio::time::sleep(Duration::from_secs(2 << attempt))=>{} }
-                continue;
-            }
-            if !(200..300).contains(&status) { bail!("模型服务返回 HTTP {status}，请检查配置或额度"); }
-            let value: Value = serde_json::from_slice(&bytes).context("模型服务没有返回 JSON")?;
-            let mut result = response(&profile.protocol,&value)?;
-            result["model"] = json!(profile.model);
-            return Ok(result);
-        }
-        unreachable!()
-    }.await;
+        let (address, headers, body) = payload(&profile, instructions, input);
+        let value = model_call(app, ctx, &profile, &address, &headers, &body, stream).await?;
+        let mut result = response(&profile.protocol, &value)?;
+        result["model"] = json!(profile.model);
+        Ok(result)
+    }
+    .await;
     let status = if result.is_ok() {
         "succeeded"
     } else if ctx.stop.is_cancelled() {
@@ -698,7 +945,7 @@ mod tests {
             json!({"name":"lookup","description":"查数据","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}),
         ];
         // anthropic：工具声明转 input_schema；工具轮解析 tool_use；结果以 tool_result 回填
-        let (_, _, body) = payload_round(&profile, "sys", "ask", Some(&tools), &[]);
+        let (_, _, body) = payload_round(&profile, "sys", "ask", Some(&tools), &[], false);
         assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
         let parsed = round(
             "anthropic",
@@ -773,6 +1020,68 @@ mod tests {
             Round::Done { text, usage } => { assert_eq!(text, "答案"); assert_eq!(usage, (1, 1)); }
             _ => panic!(),
         }
+    }
+
+    #[test]
+    fn stream_events_reassemble_into_plain_responses() {
+        // chat_completions：文本 + 工具增量按 index 拼接 + usage 尾包
+        let events = [
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"lookup","arguments":"{\"q\""}}]}}]}),
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":":\"x\"}"}}]}}]}),
+            json!({"choices":[{"delta":{"content":"最终"},"finish_reason":"tool_calls"}]}),
+            json!({"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":7}}),
+        ];
+        let value = reassemble("chat_completions", &events).unwrap();
+        let parsed = round("chat_completions", &value).unwrap();
+        match parsed {
+            Round::Tools { calls } => {
+                assert_eq!(calls[0].0, "c1");
+                assert_eq!(calls[0].2["q"], "x");
+            }
+            _ => panic!("工具增量应拼接为工具轮"),
+        }
+        assert_eq!(value["usage"]["prompt_tokens"], 11);
+        // 纯文本流
+        let text_events = [
+            json!({"choices":[{"delta":{"content":"你好"}}]}),
+            json!({"choices":[{"delta":{"content":"，世界"},"finish_reason":"stop"}]}),
+        ];
+        let value = reassemble("chat_completions", &text_events).unwrap();
+        assert_eq!(
+            response("chat_completions", &value).unwrap()["text"],
+            "你好，世界"
+        );
+        // anthropic：文本增量 + tool_use input 增量 + usage 分事件
+        let fragment_q = "{\"q\":";
+        let fragment_y = "\"y\"}";
+        let events = [
+            json!({"type":"message_start","message":{"usage":{"input_tokens":9}}}),
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"a1","name":"lookup"}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"分析"}}),
+            json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":fragment_q}}),
+            json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":fragment_y}}),
+            json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}),
+        ];
+        let value = reassemble("anthropic", &events).unwrap();
+        let parsed = round("anthropic", &value).unwrap();
+        match parsed {
+            Round::Tools { calls } => assert_eq!(calls[0].2["q"], "y"),
+            _ => panic!(),
+        }
+        assert_eq!(value["usage"]["input_tokens"], 9);
+        // responses：completed 事件即完整响应
+        let events = [
+            json!({"type":"response.output_text.delta","delta":"部分"}),
+            json!({"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"完成"}]}],"usage":{"input_tokens":3,"output_tokens":2}}}),
+        ];
+        let value = reassemble("responses", &events).unwrap();
+        assert_eq!(response("responses", &value).unwrap()["text"], "完成");
+        assert!(
+            events
+                .iter()
+                .filter_map(|e| stream_delta("responses", e))
+                .eq(["部分"])
+        );
     }
 
     #[test]

@@ -92,7 +92,7 @@ frontend/plugin.css   # 可选
 
 后台「模型」管理 Responses、Chat Completions、Anthropic Messages 配置。密钥由主程序保存，插件只传模型配置 ID。
 
-清单声明 `"capabilities": ["llm.generate"]`。在 `sync` 中输出并刷新 stdout：
+清单声明 `"capabilities": ["llm.generate"]`。请求参数可加 `"stream": true` 启用流式：生成过程的文本增量按约 240 字符节流实时写入任务日志（任务页 SSE 可见），三协议（Responses / Chat Completions / Anthropic）均支持；工具轮次同样适用。在 `sync` 中输出并刷新 stdout：
 
 ```json
 {"type":"host_call","id":"analysis-1","method":"llm.generate","params":{"profile":1,"instructions":"分析要求","input":"待分析材料"}}

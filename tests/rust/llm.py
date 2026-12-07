@@ -20,6 +20,21 @@ def main():
     timeout_gate=threading.Event()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args): pass
+        def sse_events(self,path):
+            def chunk(obj):return f"data: {json.dumps(obj,ensure_ascii=False)}\n\n".encode()
+            if path.endswith('/chat/completions'):
+                return [chunk({'choices':[{'delta':{'content':'流式部分一'}}]}),
+                        chunk({'choices':[{'delta':{'content':'，流式部分二'},'finish_reason':'stop'}]}),
+                        chunk({'choices':[],'usage':{'prompt_tokens':15,'completion_tokens':4}}),
+                        b"data: [DONE]\n\n"]
+            if path.endswith('/responses'):
+                return [chunk({'type':'response.output_text.delta','delta':'流式部分一'}),
+                        chunk({'type':'response.output_text.delta','delta':'，流式部分二'}),
+                        chunk({'type':'response.completed','response':{'status':'completed','output':[{'type':'message','content':[{'type':'output_text','text':'流式完整结果'}]}],'usage':{'input_tokens':15,'output_tokens':4}}})]
+            return [chunk({'type':'message_start','message':{'usage':{'input_tokens':15}}}),
+                    chunk({'type':'content_block_delta','index':0,'delta':{'type':'text_delta','text':'流式部分一'}}),
+                    chunk({'type':'content_block_delta','index':0,'delta':{'type':'text_delta','text':'，流式部分二'}}),
+                    chunk({'type':'message_delta','delta':{'stop_reason':'end_turn'},'usage':{'output_tokens':4}})]
         def do_POST(self):
             value=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             calls.append((self.path,dict(self.headers),value))
@@ -38,6 +53,13 @@ def main():
             if model=='redirect':
                 self.send_response(307);self.send_header('Location',f'http://localhost:{server.server_port}/v1/responses');self.end_headers();return
             if value['model']=='failed': self.send_response(401);self.end_headers();return
+            if model=='stream':
+                events=self.sse_events(self.path)
+                self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
+                try:
+                    for event in events:self.wfile.write(event)
+                except (BrokenPipeError,ConnectionResetError):pass
+                return
             if self.path.endswith('/responses'):
                 body={'status':'completed','output':[{'type':'message','content':[{'type':'output_text','text':'analysis result'}]}],'usage':{'input_tokens':12,'output_tokens':3}}
             elif self.path.endswith('/chat/completions'):
@@ -61,7 +83,8 @@ def main():
         source=source[:start]+'''        Some("sync" | "data") => {
             use std::io::Write;
             let profile=request["params"]["profile"].as_i64().or_else(||request["params"]["query"]["profile"].as_str().and_then(|value|value.parse::<i64>().ok()));
-            println!("{}",json!({"type":"host_call","id":"one","method":"llm.generate","params":{"profile":profile,"instructions":"summarize","input":"changes"}}));
+            let stream=request["params"]["stream"]==true;
+            println!("{}",json!({"type":"host_call","id":"one","method":"llm.generate","params":{"profile":profile,"instructions":"summarize","input":"changes","stream":stream}}));
             io::stdout().flush()?;
             let mut reply=String::new();io::stdin().lock().read_line(&mut reply)?;
             let reply:Value=serde_json::from_str(&reply)?;
@@ -102,7 +125,7 @@ def main():
                 values={'id':id,'name':protocol,'protocol':protocol,'base_url':f'http://127.0.0.1:{server.server_port}/v1','api_key':'secret-never-public','model':model,'max_tokens':1024}
                 status,result=admin.call('save-llm-profile',values);assert status==200,result
                 return result['id']
-            def sync(id,plugin_id='hello'):return admin.call('sync-plugin',{'id':plugin_id,'params':{'profile':id}})[1]['task_id']
+            def sync(id,plugin_id='hello',stream=False):return admin.call('sync-plugin',{'id':plugin_id,'params':{'profile':id,'stream':stream}})[1]['task_id']
             def wait_for(predicate):
                 for _ in range(200):
                     if predicate():return
@@ -202,6 +225,16 @@ def main():
             timeout_gate.set()
             assert done(sync(profile('responses','after-timeout'),'other'))['state']=='succeeded'
             print('PASS: actual request timeout, failed-call recording and permit recovery',flush=True)
+            # 真流式：三协议 SSE → 成功取回全文 + 任务日志含增量片段
+            for protocol in ['responses','chat_completions','anthropic']:
+                task=sync(profile(protocol,'stream'),stream=True)
+                outcome=done(task)
+                assert outcome['state']=='succeeded',outcome
+                log=outcome['log_tail'] or ''
+                assert '流式部分一' in log and '流式部分二' in log,f'{protocol} 日志缺少增量: {log[-200:]}'
+                record=call_record(task)
+                assert record['status']=='succeeded',record
+            print('PASS: SSE streaming across three protocols with live task-log increments',flush=True)
             # 每日配额：把 hello 限额压到已用量之下 → 后续调用被拒；聚合视图出现用量
             usage=next(u for u in admin.call('llm-profiles')[1]['by_plugin'] if u['plugin']=='hello')
             assert usage['total_tokens']>0,usage

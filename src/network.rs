@@ -105,6 +105,36 @@ impl Client {
         limit: usize,
         stop: &CancellationToken,
     ) -> Result<(u16, Vec<u8>)> {
+        self.request_tap(
+            address,
+            method,
+            headers,
+            body,
+            referer,
+            timeout,
+            allow_private,
+            limit,
+            stop,
+            None,
+        )
+        .await
+    }
+
+    /// 与 [Client::request] 相同，但响应体分块经 tap 旁路实时转发（如模型流式输出）。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn request_tap(
+        &self,
+        address: &str,
+        method: &str,
+        headers: &[(String, String)],
+        body: Option<Vec<u8>>,
+        referer: Option<&str>,
+        timeout: Duration,
+        allow_private: bool,
+        limit: usize,
+        stop: &CancellationToken,
+        tap: Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>,
+    ) -> Result<(u16, Vec<u8>)> {
         #[cfg(test)]
         if let Some(fixture) = &self.fixture {
             if stop.is_cancelled() {
@@ -120,6 +150,9 @@ impl Client {
                 .get(address)
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("夹具请求失败"))?;
+            if let Some(tap) = &tap {
+                let _ = tap.send(response.clone());
+            }
             return Ok((
                 fixture.statuses.get(address).copied().unwrap_or(200),
                 response,
@@ -161,6 +194,7 @@ impl Client {
             let method = method.clone();
             let body = body.clone();
             let request_referer = referer.clone();
+            let request_tap = tap.clone();
             // libcurl resolves CONNECT targets itself unless connect_to pins the validated IP.
             let (status, location, response) = tokio::task::spawn_blocking(move || {
                 let _lease = lease;
@@ -210,6 +244,7 @@ impl Client {
                 let mut body = Vec::new();
                 let mut location = None;
                 let mut oversized = false;
+                let tap = request_tap;
                 let result = {
                     let mut transfer = request.transfer();
                     transfer.write_function(|data| {
@@ -219,6 +254,9 @@ impl Client {
                         if body.len() + data.len() > limit {
                             oversized = true;
                             return Ok(0);
+                        }
+                        if let Some(tap) = &tap {
+                            let _ = tap.send(data.to_vec());
                         }
                         body.extend_from_slice(data);
                         Ok::<_, WriteError>(data.len())
