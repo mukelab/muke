@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail};
+use serde_json::Value;
 use std::{process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -91,6 +92,70 @@ pub(super) async fn build(command: &mut Command, ctx: &crate::tasks::Context) ->
     result
 }
 
+/// 进程工具桥：把模型的工具调用经 stdin 交插件执行，读回同 id 的 tool_result。
+/// 工具执行期间插件可发起非工具类宿主调用（storage/http.fetch 等），在此就地应答。
+struct ProcessBridge<'a> {
+    stdin: &'a mut tokio::process::ChildStdin,
+    stdout: &'a mut tokio::io::BufReader<tokio::process::ChildStdout>,
+    input: &'a Value,
+    app: &'a crate::api::App,
+    ctx: &'a crate::tasks::Context,
+    sequence: u32,
+}
+
+#[async_trait::async_trait]
+impl crate::llm::ToolBridge for ProcessBridge<'_> {
+    async fn execute(&mut self, name: &str, arguments: &Value) -> Result<Value> {
+        self.sequence += 1;
+        let call_id = format!("tool-{}", self.sequence);
+        self.stdin
+            .write_all(&serde_json::to_vec(&serde_json::json!({
+                "type":"tool_call","id":call_id,"name":name,"arguments":arguments
+            }))?)
+            .await?;
+        self.stdin.write_all(b"\n").await?;
+        self.stdin.flush().await?;
+        loop {
+            let Some(bytes) = line(self.stdout).await? else {
+                bail!("插件在工具回调阶段断开连接");
+            };
+            let event: serde_json::Value = serde_json::from_slice(&bytes)
+                .context("插件工具回调输出不是有效的 JSON 协议消息")?;
+            if event["type"] == "tool_result" && event["id"] == call_id.as_str() {
+                if let Some(error) = event["error"].as_str() {
+                    bail!("插件工具执行失败：{error}");
+                }
+                return Ok(event["result"].clone());
+            }
+            // 工具执行中的嵌套宿主调用：就地应答（不允许嵌套工具型 llm.generate）
+            if event["type"] == "host_call" {
+                let id = event["id"].as_str().unwrap_or_default().to_owned();
+                let method = event["method"].as_str().unwrap_or_default().to_owned();
+                let reply = super::host::call(
+                    self.app,
+                    self.ctx,
+                    self.input,
+                    &method,
+                    &event["params"],
+                    None,
+                )
+                .await;
+                let reply = match reply {
+                    Ok(value) => serde_json::json!({"type":"host_result","id":id,"result":value}),
+                    Err(error) => {
+                        serde_json::json!({"type":"host_result","id":id,"error":error.to_string()})
+                    }
+                };
+                self.stdin.write_all(&serde_json::to_vec(&reply)?).await?;
+                self.stdin.write_all(b"\n").await?;
+                self.stdin.flush().await?;
+                continue;
+            }
+            bail!("工具回调阶段收到意外的协议消息");
+        }
+    }
+}
+
 pub(super) async fn request(
     program: &str,
     arguments: &[String],
@@ -130,10 +195,20 @@ pub(super) async fn request(
                             .filter(|id| !id.is_empty() && id.len() <= 100)
                             .context("主程序调用编号无效")?;
                         let method = event["method"].as_str().unwrap_or("");
+                        let params = event["params"].clone();
                         let reply = async {
                             let app = host.context("此阶段不能调用主程序能力")?;
                             let ctx = ctx.context("主程序能力必须在后台任务中调用")?;
-                            super::host::call(app, ctx, input, method, &event["params"]).await
+                            let mut bridge = ProcessBridge {
+                                stdin: &mut stdin,
+                                stdout: &mut stdout,
+                                input,
+                                app,
+                                ctx,
+                                sequence: 0,
+                            };
+                            super::host::call(app, ctx, input, method, &params, Some(&mut bridge))
+                                .await
                         }
                         .await;
                         let reply = match reply {

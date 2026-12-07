@@ -226,26 +226,69 @@ fn payload(
     instructions: &str,
     input: &str,
 ) -> (String, Vec<(String, String)>, Value) {
+    payload_round(profile, instructions, input, None, &[])
+}
+
+/// 单轮请求载荷：input 为首轮材料，transcript 为工具轮次追加的协议原生消息。
+/// tools 为插件声明的归一化工具（name/description/parameters），各协议自行转译。
+#[allow(clippy::type_complexity)]
+fn payload_round(
+    profile: &Profile,
+    instructions: &str,
+    input: &str,
+    tools: Option<&[Value]>,
+    transcript: &[Value],
+) -> (String, Vec<(String, String)>, Value) {
     let mut headers = vec![("Content-Type".into(), "application/json".into())];
-    let (path, body) = match profile.protocol.as_str() {
-        "responses" => (
-            "responses",
-            json!({"model":profile.model,"instructions":instructions,"input":input,"max_output_tokens":profile.max_tokens,"store":false}),
-        ),
-        "chat_completions" => (
-            "chat/completions",
-            json!({"model":profile.model,"messages":[{"role":"system","content":instructions},{"role":"user","content":input}],"max_completion_tokens":profile.max_tokens}),
-        ),
+    let (path, mut body) = match profile.protocol.as_str() {
+        "responses" => {
+            let mut items = vec![json!({"role":"user","content":input})];
+            items.extend(transcript.iter().cloned());
+            (
+                "responses",
+                json!({"model":profile.model,"instructions":instructions,"input":items,"max_output_tokens":profile.max_tokens,"store":false}),
+            )
+        }
+        "chat_completions" => {
+            let mut messages = vec![
+                json!({"role":"system","content":instructions}),
+                json!({"role":"user","content":input}),
+            ];
+            messages.extend(transcript.iter().cloned());
+            (
+                "chat/completions",
+                json!({"model":profile.model,"messages":messages,"max_completion_tokens":profile.max_tokens}),
+            )
+        }
         "anthropic" => {
             headers.push(("x-api-key".into(), profile.api_key.clone()));
             headers.push(("anthropic-version".into(), "2023-06-01".into()));
+            let mut messages = vec![json!({"role":"user","content":input})];
+            messages.extend(transcript.iter().cloned());
             (
                 "messages",
-                json!({"model":profile.model,"system":instructions,"messages":[{"role":"user","content":input}],"max_tokens":profile.max_tokens}),
+                json!({"model":profile.model,"system":instructions,"messages":messages,"max_tokens":profile.max_tokens}),
             )
         }
         _ => unreachable!(),
     };
+    if let Some(tools) = tools
+        && !tools.is_empty()
+    {
+        body["tools"] = match profile.protocol.as_str() {
+            "chat_completions" => json!(tools.iter().map(|tool| json!({
+                "type":"function",
+                "function":{"name":tool["name"],"description":tool["description"],"parameters":tool["parameters"]}
+            })).collect::<Vec<_>>()),
+            "anthropic" => json!(tools.iter().map(|tool| json!({
+                "name":tool["name"],"description":tool["description"],"input_schema":tool["parameters"]
+            })).collect::<Vec<_>>()),
+            "responses" => json!(tools.iter().map(|tool| json!({
+                "type":"function","name":tool["name"],"description":tool["description"],"parameters":tool["parameters"]
+            })).collect::<Vec<_>>()),
+            _ => unreachable!(),
+        };
+    }
     if profile.protocol != "anthropic" {
         headers.push((
             "Authorization".into(),
@@ -253,6 +296,110 @@ fn payload(
         ));
     }
     (format!("{}/{path}", profile.base_url), headers, body)
+}
+
+/// 一轮模型响应的归一化结果：要么是终态文本，要么是待执行的工具调用。
+enum Round {
+    Done { text: String, usage: (i64, i64) },
+    Tools { calls: Vec<(String, String, Value)> },
+}
+
+/// 解析一轮响应：返回 (id, name, arguments-JSON) 列表或终态文本。
+fn round(protocol: &str, value: &Value) -> anyhow::Result<Round> {
+    let calls = match protocol {
+        "chat_completions" => value["choices"][0]["message"]["tool_calls"]
+            .as_array()
+            .map(|calls| {
+                calls.iter().map(|call| json!({
+                    "id":call["id"],"name":call["function"]["name"],
+                    "arguments":call["function"]["arguments"].as_str().and_then(|raw| serde_json::from_str::<Value>(raw).ok()).unwrap_or(json!({})),
+                })).collect::<Vec<_>>()
+            }),
+        "anthropic" => value["content"].as_array().map(|parts| {
+            parts.iter().filter(|part| part["type"]=="tool_use").map(|part| json!({
+                "id":part["id"],"name":part["name"],"arguments":part["input"],
+            })).collect::<Vec<_>>()
+        }),
+        "responses" => value["output"].as_array().map(|items| {
+            items.iter().filter(|item| item["type"]=="function_call").map(|item| json!({
+                "id":item["call_id"],"name":item["name"],
+                "arguments":item["arguments"].as_str().and_then(|raw| serde_json::from_str::<Value>(raw).ok()).unwrap_or(json!({})),
+            })).collect::<Vec<_>>()
+        }),
+        _ => unreachable!(),
+    };
+    let calls = calls.unwrap_or_default();
+    if !calls.is_empty() {
+        if protocol == "anthropic" && value["stop_reason"] == "max_tokens" {
+            bail!("模型在工具调用处达到输出上限，请提高输出上限");
+        }
+        let normalized = calls
+            .into_iter()
+            .map(|call| {
+                (
+                    call["id"].as_str().unwrap_or_default().to_owned(),
+                    call["name"].as_str().unwrap_or_default().to_owned(),
+                    call["arguments"].clone(),
+                )
+            })
+            .collect();
+        return Ok(Round::Tools { calls: normalized });
+    }
+    // 无工具调用 → 终态（复用现有文本抽取与未完成原因诊断）
+    match response(protocol, value) {
+        Ok(result) => Ok(Round::Done {
+            text: result["text"].as_str().unwrap_or_default().to_owned(),
+            usage: (
+                result["usage"]["input_tokens"].as_i64().unwrap_or(0),
+                result["usage"]["output_tokens"].as_i64().unwrap_or(0),
+            ),
+        }),
+        Err(error) => Err(error),
+    }
+}
+
+/// 把一次工具执行结果按协议追加进 transcript。
+fn append_round(
+    protocol: &str,
+    transcript: &mut Vec<Value>,
+    calls: &[(String, String, Value)],
+    results: &[Value],
+) {
+    match protocol {
+        "chat_completions" => {
+            transcript.push(json!({
+                "role":"assistant",
+                "tool_calls":calls.iter().map(|(id,name,arguments)| json!({
+                    "id":id,"type":"function","function":{"name":name,"arguments":arguments.to_string()}
+                })).collect::<Vec<_>>()
+            }));
+            for ((id, _, _), result) in calls.iter().zip(results) {
+                transcript
+                    .push(json!({"role":"tool","tool_call_id":id,"content":result.to_string()}));
+            }
+        }
+        "anthropic" => {
+            transcript.push(json!({
+                "role":"assistant",
+                "content":calls.iter().map(|(id,name,input)| json!({"type":"tool_use","id":id,"name":name,"input":input})).collect::<Vec<_>>()
+            }));
+            transcript.push(json!({
+                "role":"user",
+                "content":calls.iter().zip(results).map(|((id,_,_),result)| json!({"type":"tool_result","tool_use_id":id,"content":result.to_string()})).collect::<Vec<_>>()
+            }));
+        }
+        "responses" => {
+            transcript.extend(calls.iter().map(|(id,name,arguments)| json!({
+                "type":"function_call","call_id":id,"name":name,"arguments":arguments.to_string()
+            })));
+            transcript.extend(calls.iter().zip(results).map(|((id, _, _), result)| {
+                json!({
+                    "type":"function_call_output","call_id":id,"output":result.to_string()
+                })
+            }));
+        }
+        _ => unreachable!(),
+    }
 }
 
 fn response(protocol: &str, value: &Value) -> anyhow::Result<Value> {
@@ -321,6 +468,122 @@ fn response(protocol: &str, value: &Value) -> anyhow::Result<Value> {
     Ok(json!({"text":text,"usage":{"input_tokens":input,"output_tokens":output}}))
 }
 
+/// 工具执行桥：宿主把归一化工具调用交给插件执行，取回 JSON 结果。
+#[async_trait::async_trait]
+pub trait ToolBridge: Send {
+    async fn execute(&mut self, name: &str, arguments: &Value) -> anyhow::Result<Value>;
+}
+
+/// 带工具回调的生成：模型请求工具时经 bridge 交插件执行，结果回填后继续，
+/// 直到模型给出终态文本（最多 8 轮，防止工具循环失控）。
+pub async fn generate_with_tools(
+    app: &App,
+    ctx: &tasks::Context,
+    plugin: &str,
+    params: &Value,
+    bridge: &mut dyn ToolBridge,
+) -> anyhow::Result<Value> {
+    let id = params["profile"].as_i64().context("请选择模型配置")?;
+    let instructions = params["instructions"].as_str().context("缺少分析提示词")?;
+    let input = params["input"].as_str().context("缺少分析材料")?;
+    let tools = params["tools"].as_array().context("缺少工具声明")?;
+    if instructions.len() > 20_000 || input.len() > 200_000 || input.trim().is_empty() {
+        bail!("模型输入为空或超出大小限制");
+    }
+    if tools.is_empty() || tools.len() > 16 {
+        bail!("工具声明须为 1–16 个");
+    }
+    for tool in tools {
+        if tool["name"].as_str().is_none_or(str::is_empty)
+            || tool["name"].as_str().is_some_and(|name| name.len() > 64)
+            || !tool["parameters"].is_object()
+        {
+            bail!("工具声明需含 name 与 parameters 对象");
+        }
+    }
+    let profile = sqlx::query_as::<_, Profile>("SELECT * FROM llm_profiles WHERE id=?")
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?
+        .context("模型配置不存在，请重新选择")?;
+    let _slot =
+        tokio::select! { _=ctx.stop.cancelled()=>bail!("任务已取消"), slot=SLOTS.acquire()=>slot? };
+    ctx.check()?;
+    let call_id: i64 = {
+        let _guard = tokio::select! { _=ctx.stop.cancelled()=>bail!("任务已取消"), guard=app.content_lock.write()=>guard };
+        sqlx::query_scalar("INSERT INTO llm_calls(profile_id,plugin,task_id,model,status) VALUES(?,?,?,?,'running') RETURNING id").bind(id).bind(plugin).bind(ctx.id).bind(&profile.model).fetch_one(&app.db).await?
+    };
+    ctx.log(&format!(
+        "模型调用（含 {} 个工具）：{} / {}\n",
+        tools.len(),
+        profile.name,
+        profile.model
+    ))
+    .await?;
+    let result = async {
+        let mut transcript: Vec<Value> = Vec::new();
+        let mut total_input = 0i64;
+        let mut total_output = 0i64;
+        let mut trace: Vec<Value> = Vec::new();
+        for _round_index in 0..8 {
+            ctx.check()?;
+            let (address, headers, body) =
+                payload_round(&profile, instructions, input, Some(tools), &transcript);
+            let (status, bytes) = app.network.request(&address,"POST",&headers,Some(serde_json::to_vec(&body)?),None,Duration::from_secs(120),true,2*1024*1024,&ctx.stop).await?;
+            if !(200..300).contains(&status) {
+                bail!("模型服务返回 HTTP {status}，请检查配置或额度");
+            }
+            let value: Value = serde_json::from_slice(&bytes).context("模型服务没有返回 JSON")?;
+            match round(&profile.protocol, &value)? {
+                Round::Done { text, usage } => {
+                    total_input += usage.0;
+                    total_output += usage.1;
+                    return Ok(json!({
+                        "text": text,
+                        "model": profile.model,
+                        "usage": {"input_tokens": total_input, "output_tokens": total_output},
+                        "tool_trace": trace,
+                    }));
+                }
+                Round::Tools { calls } => {
+                    total_input += value["usage"]["input_tokens"].as_i64().or(value["usage"]["prompt_tokens"].as_i64()).unwrap_or(0);
+                    total_output += value["usage"]["output_tokens"].as_i64().or(value["usage"]["completion_tokens"].as_i64()).unwrap_or(0);
+                    let mut results = Vec::new();
+                    for (tool_call_id, name, arguments) in &calls {
+                        ctx.log(&format!("工具调用 {name}({arguments})\n")).await?;
+                        let result = match bridge.execute(name, arguments).await {
+                            Ok(value) => value,
+                            Err(error) => json!({"error": error.to_string()}),
+                        };
+                        trace.push(json!({"id":tool_call_id,"name":name,"arguments":arguments,"result":result}));
+                        results.push(result);
+                    }
+                    append_round(&profile.protocol, &mut transcript, &calls, &results);
+                }
+            }
+        }
+        bail!("工具调用轮次超过 8 轮上限，模型可能陷入循环");
+    }
+    .await;
+    let status = if result.is_ok() {
+        "succeeded"
+    } else if ctx.stop.is_cancelled() {
+        "cancelled"
+    } else {
+        "failed"
+    };
+    let usage = result.as_ref().ok().map(|value: &Value| &value["usage"]);
+    let _guard = app.content_lock.write().await;
+    sqlx::query("UPDATE llm_calls SET status=?,input_tokens=?,output_tokens=? WHERE id=?")
+        .bind(status)
+        .bind(usage.and_then(|value| value["input_tokens"].as_i64()))
+        .bind(usage.and_then(|value| value["output_tokens"].as_i64()))
+        .bind(call_id)
+        .execute(&app.db)
+        .await?;
+    result
+}
+
 pub async fn generate(
     app: &App,
     ctx: &tasks::Context,
@@ -385,6 +648,98 @@ pub async fn generate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tool_rounds_normalize_across_protocols() {
+        let profile = Profile {
+            id: 1,
+            name: "t".into(),
+            protocol: "anthropic".into(),
+            base_url: "https://example.org/v1".into(),
+            api_key: "k".into(),
+            model: "m".into(),
+            max_tokens: 1024,
+        };
+        let tools = [
+            json!({"name":"lookup","description":"查数据","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}),
+        ];
+        // anthropic：工具声明转 input_schema；工具轮解析 tool_use；结果以 tool_result 回填
+        let (_, _, body) = payload_round(&profile, "sys", "ask", Some(&tools), &[]);
+        assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
+        let parsed = round(
+            "anthropic",
+            &json!({
+                "stop_reason":"tool_use",
+                "content":[{"type":"tool_use","id":"t1","name":"lookup","input":{"q":"x"}}],
+                "usage":{"input_tokens":10,"output_tokens":4}
+            }),
+        )
+        .unwrap();
+        match parsed {
+            Round::Tools { calls } => {
+                assert_eq!((calls[0].0.as_str(), calls[0].1.as_str()), ("t1", "lookup"))
+            }
+            _ => panic!("应解析为工具轮"),
+        }
+        let mut transcript = Vec::new();
+        append_round(
+            "anthropic",
+            &mut transcript,
+            &[("t1".into(), "lookup".into(), json!({"q":"x"}))],
+            &[json!({"answer":42})],
+        );
+        assert_eq!(transcript[0]["content"][0]["type"], "tool_use");
+        assert_eq!(transcript[1]["content"][0]["tool_use_id"], "t1");
+        // chat_completions：function.tool_calls + role:tool；工具轮 finish_reason 不再走文本校验
+        let cc = round("chat_completions", &json!({
+            "choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[
+                {"id":"c1","type":"function","function":{"name":"lookup","arguments":"{\"q\":\"y\"}"}}]}}],
+            "usage":{"prompt_tokens":5,"completion_tokens":3}
+        })).unwrap();
+        match cc {
+            Round::Tools { calls } => assert_eq!(calls[0].2["q"], "y"),
+            _ => panic!(),
+        };
+        let mut transcript = Vec::new();
+        append_round(
+            "chat_completions",
+            &mut transcript,
+            &[("c1".into(), "lookup".into(), json!({"q":"y"}))],
+            &[json!("ok")],
+        );
+        assert_eq!(transcript[1]["role"], "tool");
+        assert_eq!(transcript[1]["tool_call_id"], "c1");
+        // responses：function_call 项与 function_call_output 回填
+        let resp = round(
+            "responses",
+            &json!({
+                "status":"completed",
+                "output":[{"type":"function_call","call_id":"r1","name":"lookup","arguments":"{}"}],
+                "usage":{"input_tokens":7,"output_tokens":2}
+            }),
+        )
+        .unwrap();
+        match resp {
+            Round::Tools { calls } => assert_eq!(calls[0].0, "r1"),
+            _ => panic!(),
+        };
+        let mut transcript = Vec::new();
+        append_round(
+            "responses",
+            &mut transcript,
+            &[("r1".into(), "lookup".into(), json!({}))],
+            &[json!({"done":true})],
+        );
+        assert_eq!(transcript[1]["type"], "function_call_output");
+        // 终态轮仍走文本抽取
+        match round("responses", &json!({
+            "status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"答案"}]}],
+            "usage":{"input_tokens":1,"output_tokens":1}
+        })).unwrap() {
+            Round::Done { text, usage } => { assert_eq!(text, "答案"); assert_eq!(usage, (1, 1)); }
+            _ => panic!(),
+        }
+    }
+
     #[test]
     fn anthropic_incomplete_reasons_are_distinguished() {
         let truncated = response(

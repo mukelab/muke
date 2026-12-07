@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 /// manifest 允许声明的主程序能力
-pub const CAPABILITIES: &[&str] = &["llm.generate", "storage", "http.fetch"];
+pub const CAPABILITIES: &[&str] = &["llm.generate", "llm.tools", "storage", "http.fetch"];
 
 fn declares(input: &Value, capability: &str) -> Result<()> {
     if !input["capabilities"]
@@ -26,19 +26,27 @@ fn storage_key(value: &Value) -> Result<String> {
     Ok(key.to_owned())
 }
 
-/// 处理一条宿主调用，返回结果载荷。
+/// 处理一条宿主调用，返回结果载荷。tools 为工具回调桥：模型请求工具时
+/// 经它把调用交回插件执行（仅进程插件调用链提供）。
 pub async fn call(
     app: &App,
     ctx: &crate::tasks::Context,
     input: &Value,
     method: &str,
     params: &Value,
+    tools: Option<&mut dyn crate::llm::ToolBridge>,
 ) -> Result<Value> {
     let plugin = input["plugin"].as_str().context("插件标识缺失")?;
     match method {
         "llm.generate" => {
             declares(input, "llm.generate")?;
-            crate::llm::generate(app, ctx, plugin, params).await
+            if params.get("tools").is_some_and(Value::is_array) {
+                declares(input, "llm.tools")?;
+                let bridge = tools.context("当前调用方不支持工具回调")?;
+                crate::llm::generate_with_tools(app, ctx, plugin, params, bridge).await
+            } else {
+                crate::llm::generate(app, ctx, plugin, params).await
+            }
         }
         "storage.get" => {
             declares(input, "storage")?;

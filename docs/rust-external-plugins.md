@@ -1,6 +1,6 @@
 # 独立插件（进程协议）
 
-插件使用独立 Git 仓库，通过 JSON 进程协议与 MUKE 通信，无须重编译主程序或重启。默认使用 Cargo 工程；声明 `runtime: "command"` 的插件以任意语言解释器运行（sidecar 模式），参考实现见 [Python 示例](../examples/python-plugin)。
+插件使用独立 Git 仓库，通过 JSON 进程协议与 MUKE 通信，无须重编译主程序或重启。默认使用 Cargo 工程；声明 `runtime: "command"` 的插件以任意语言解释器运行（sidecar 模式），参考实现见 [Python 示例](../examples/python-plugin)（完整能力）与 [Node.js 示例](../examples/node-plugin)（等价实现）。
 
 ## 安装
 
@@ -81,6 +81,7 @@ frontend/plugin.css   # 可选
 | `llm.generate` | 模型生成，见下节 |
 | `storage` | `storage.get/set/delete {key[, value]}`、`storage.list {prefix?, limit?}`：插件命名空间键值存储（单值 ≤ 256 KB，随完整备份导出），键 1–200 字符 |
 | `http.fetch` | `http.fetch {url, headers?, referer?}`：GET 请求（≤ 4 MB，20 秒），返回 `{status, body}`；出站走主程序网络栈（含 SSRF 校验与插件「经代理访问」开关），允许访问本机与内网地址 |
+| `llm.tools` | 允许在 `llm.generate` 的 `params.tools` 里声明工具（`name`/`description`/`parameters`，1–16 个）。模型请求工具时，主程序经 stdin 推送 `{"type":"tool_call","id","name","arguments"}`，插件执行后回 `{"type":"tool_result","id","result"}`（失败给 `error`）；结果回填模型继续，直到终态文本（最多 8 轮）。最终 `result.tool_trace` 携带完整调用轨迹；工具执行期间插件仍可发起普通宿主调用（如 `storage.list`） |
 
 ```json
 {"type":"host_call","id":"s1","method":"storage.set","params":{"key":"seen","value":[1,2]}}

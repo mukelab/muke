@@ -4,10 +4,11 @@
 协议：stdin/stdout 各一行 JSON。
 - 入站握手：{protocol, plugin, capabilities, method, params, config, state}
 - 出站：result / error / progress / host_call（等待 host_result 回复）
+- 工具回调：等待 host_result 期间可能收到 tool_call —— 执行后回 tool_result 继续
 
-宿主能力：storage.get/set/list、http.fetch（需要在 plugin.json 的
-capabilities 里声明）。本示例在 sync 时把抓取结果写入存储并返回动态，
-在 events 时把事件计数写入存储，作为最小但完整的行为样例。
+宿主能力：storage.get/set/list、http.fetch、llm.generate（含工具桥）。
+本示例在 sync 时：配置了 fetch_url 则经宿主抓取发文；配置了 ai_profile 则演示
+「模型 → 工具(storage_stats) → 终态」的完整智能体链路。
 """
 import json
 import sys
@@ -26,7 +27,8 @@ def emit(message):
 
 
 def host_call(method, params):
-    call_id = str(host_call.sequence)
+    """发起宿主调用；期间可能被工具回调打断——执行工具后继续等待结果。"""
+    call_id = f"hc-{host_call.sequence}"
     host_call.sequence += 1
     emit({"type": "host_call", "id": call_id, "method": method, "params": params})
     while True:
@@ -37,28 +39,49 @@ def host_call(method, params):
             if "error" in reply:
                 raise RuntimeError(reply["error"])
             return reply.get("result")
-        # 宿主不会在此阶段发别的消息；收到即视为协议错误
+        if reply.get("type") == "tool_call":
+            # 工具回调：模型请求执行插件工具。这里可再发起普通宿主调用。
+            emit({"type": "tool_result", "id": reply["id"], "result": run_tool(reply["name"], reply.get("arguments") or {})})
+            continue
         raise RuntimeError("意外的协议消息")
 
 
 host_call.sequence = 0
 
 
+def run_tool(name, arguments):
+    """模型可调用的工具表：插件即工具的实现处。"""
+    if name == "storage_stats":
+        stored = host_call("storage.list", {"prefix": arguments.get("prefix", "")})
+        return {"keys": [item["key"] for item in stored.get("items", [])]}
+    return {"error": f"未知工具 {name}"}
+
+
 def do_sync(input):
-    url = (input.get("config") or {}).get("fetch_url", "")
+    config = input.get("config") or {}
+    posts = []
+    url = config.get("fetch_url", "")
     if url:
         result = host_call("http.fetch", {"url": url})
         body = (result.get("body") or "")[:60]
-        status = result.get("status")
-        host_call("storage.set", {"key": "last_fetch", "value": {"status": status, "body": body}})
-        # posts 与 state 在消息顶层与 type 平级（协议形状）
-        return {
-            "posts": [{"key": "fetch:" + url, "content": f"抓取 {url} → HTTP {status}：{body}"}],
-            "state": {"syncs": ((input.get("state") or {}).get("syncs", 0) + 1)},
-        }
-    stored = host_call("storage.list", {"prefix": ""})
-    keys = ", ".join(item["key"] for item in stored.get("items", [])) or "（空）"
-    return {"posts": [{"key": "storage-snapshot", "content": "存储键：" + keys}]}
+        host_call("storage.set", {"key": "last_fetch", "value": {"status": result.get("status"), "body": body}})
+        posts.append({"key": "fetch:" + url, "content": f"抓取 {url} → HTTP {result.get('status')}：{body}"})
+    profile = int(config.get("ai_profile") or 0)
+    if profile > 0:
+        result = host_call("llm.generate", {
+            "profile": profile,
+            "instructions": "你是站点分析助手。必须先调用工具了解存储情况，再给出一句话总结。",
+            "input": "请总结当前插件的存储状态。",
+            "tools": [{
+                "name": "storage_stats",
+                "description": "列出插件命名空间存储的全部键",
+                "parameters": {"type": "object", "properties": {"prefix": {"type": "string"}}},
+            }],
+        })
+        text = (result.get("text") or "")[:200]
+        host_call("storage.set", {"key": "ai_summary", "value": {"text": text, "tools": len(result.get("tool_trace") or [])}})
+        posts.append({"key": "ai-analysis", "content": f"AI 分析：{text}"})
+    return posts
 
 
 def do_events(input):
@@ -76,13 +99,9 @@ def main():
         try:
             if method == "check":
                 # 自检要求插件自报协议/标识/版本，与 plugin.json 保持一致
-                emit({"type": "result", "result": {
-                    "protocol": 1,
-                    "id": "python-demo",
-                    "version": "1.0.0",
-                }})
+                emit({"type": "result", "result": {"protocol": 1, "id": "python-demo", "version": "1.1.0"}})
             elif method == "sync":
-                payload = do_sync(message)
+                payload = {"posts": do_sync(message)}
                 payload["type"] = "result"
                 emit(payload)
             elif method == "events":

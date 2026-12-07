@@ -1,0 +1,29 @@
+{
+  "protocol": 1,
+  "runtime": "command",
+  "command": ["node", "plugin.js"],
+  "id": "node-demo",
+  "name": "Node.js 参考插件",
+  "version": "1.0.0",
+  "description": "sidecar 运行时 Node.js 示例：宿主存储、HTTP 抓取与工具回调的参考实现",
+  "methods": ["sync", "data", "admin", "export", "events"],
+  "events": ["posts"],
+  "capabilities": ["storage", "http.fetch", "llm.generate", "llm.tools"],
+  "fields": [
+    {
+      "key": "fetch_url",
+      "label": "HTTP 抓取地址",
+      "type": "text",
+      "hint": "sync 时经宿主 http.fetch 抓取并把正文前 60 字发为动态"
+    },
+    {
+      "key": "ai_profile",
+      "label": "模型配置 ID（启用 AI 工具演示）",
+      "type": "number",
+      "min": 0,
+      "max": 999999,
+      "default": 0,
+      "hint": "0 关闭；演示模型经工具回调读取插件存储"
+    }
+  ]
+}

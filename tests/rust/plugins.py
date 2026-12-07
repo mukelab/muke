@@ -32,10 +32,18 @@ def main():
         subprocess.run(['magick','-size','900x600','plasma:fractal',str(picture)],check=True)
         image=picture.read_bytes()
         lock=threading.Lock()
-        state={'targets':[],'requests':[],'hosts':[],'slow':False,'active':0,'peak':0,'referers':[]}
+        state={'targets':[],'requests':[],'hosts':[],'slow':False,'active':0,'peak':0,'referers':[],'model_rounds':[]}
         class Proxy(http.server.BaseHTTPRequestHandler):
             protocol_version='HTTP/1.1'
             def log_message(self,*args):pass
+            def do_POST(self):
+                length=int(self.headers.get('Content-Length') or 0);self.rfile.read(length)
+                if urlsplit(self.path).path=='/v1/messages':
+                    rounds=state.get('model_rounds') or []
+                    body=rounds.pop(0).encode() if rounds else b'{"stop_reason":"end_turn","content":[{"type":"text","text":"fallback summary"}],"usage":{"input_tokens":1,"output_tokens":1}}'
+                else:
+                    body=b'{}'
+                self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
             def do_CONNECT(self):
                 if self.path.endswith(':443'):
                     self.send_error(502);return
@@ -338,8 +346,8 @@ def main():
             assert status==200,result
             assert done(result['task_id'])['state']=='succeeded'
             assert admin.call('save-plugin',{'id':'python-demo','enabled':1,'values':{'fetch_url':f'http://127.0.0.1:{proxy.server_port}/hostapi','_use_proxy':'1'}})[0]==200
-            task=admin.call('sync-plugin',{'id':'python-demo'})[1]['task_id'];job=done(task)
-            assert job['state']=='succeeded',job
+            task=admin.call('sync-plugin',{'id':'python-demo'})[1]['task_id'];sync_job=done(task)
+            assert sync_job['state']=='succeeded',sync_job
             with sqlite3.connect(data/'blog.sqlite') as db:
                 rows=db.execute("SELECT source_key,content FROM posts WHERE source='python-demo' ORDER BY id").fetchall()
             fetch=next((key,content) for key,content in rows if key.startswith('fetch:'))
@@ -347,7 +355,32 @@ def main():
             with sqlite3.connect(data/'blog.sqlite') as db:
                 stored=db.execute("SELECT value FROM plugin_storage WHERE plugin='python-demo' AND key='last_fetch'").fetchone()[0]
             assert 'hostapi' in stored and '"status":200' in stored,stored
-            # 事件订阅：制造一条动态 → 调度器 5s 内投递 → 插件把事件计数写入存储
+            # 模型工具回调桥：python-demo 经 llm.generate+tools → 模型调 storage_stats → 终态
+            state['model_rounds']=[
+                '{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"storage_stats","input":{}}],"usage":{"input_tokens":8,"output_tokens":3}}',
+                '{"stop_reason":"end_turn","content":[{"type":"text","text":"存储含 2 个键，状态正常"}],"usage":{"input_tokens":12,"output_tokens":6}}',
+            ]
+            status,result=admin.call('save-llm-profile',{'name':'fixture','protocol':'anthropic','base_url':f'http://127.0.0.1:{proxy.server_port}/v1','model':'fx','max_tokens':1024,'api_key':'k'})
+            assert status==200,result
+            assert admin.call('save-plugin',{'id':'python-demo','values':{'ai_profile':result['id']}})[0]==200
+            sync_job=done(admin.call('sync-plugin',{'id':'python-demo'})[1]['task_id'])
+            assert sync_job['state']=='succeeded',sync_job
+            with sqlite3.connect(data/'blog.sqlite') as db:
+                analysis=db.execute("SELECT content FROM posts WHERE source='python-demo' AND source_key='ai-analysis'").fetchone()
+                summary=db.execute("SELECT value FROM plugin_storage WHERE plugin='python-demo' AND key='ai_summary'").fetchone()[0]
+            assert analysis and '存储含 2 个键' in analysis[0],analysis
+            assert '"tools":1' in summary,summary
+            # Node.js 参考插件：安装 + sync 冒烟
+            node_repo=root/'node-repo'; shutil.copytree(ROOT/'examples/node-plugin',node_repo)
+            subprocess.run(['git','init','-q',str(node_repo)],check=True)
+            status,result=admin.call('install-plugin',{'source_kind':'local','source':str(node_repo),'path':''})
+            assert status==200,result
+            assert done(result['task_id'])['state']=='succeeded'
+            assert admin.call('save-plugin',{'id':'node-demo','enabled':1,'values':{'fetch_url':f'http://127.0.0.1:{proxy.server_port}/hostapi'}})[0]==200
+            sync_job=done(admin.call('sync-plugin',{'id':'node-demo'})[1]['task_id'])
+            assert sync_job['state']=='succeeded',sync_job
+            with sqlite3.connect(data/'blog.sqlite') as db:
+                assert db.execute("SELECT 1 FROM posts WHERE source='node-demo' AND source_key LIKE 'fetch:%'").fetchone()
             status,result=admin.call('save-post',{'content':'sidecar event trigger'})
             assert status==200,result
             trigger=result.get('id') or next(post['id'] for post in admin.call('posts')[1]['posts'] if post['content']=='sidecar event trigger')
