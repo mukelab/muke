@@ -69,9 +69,9 @@ pub(super) fn manifest(value: &Value) -> Result<()> {
             if !identifier(id)
                 || id == "posts"
                 || !names.insert(id)
-                || !collection["label"]
+                || collection["label"]
                     .as_str()
-                    .is_some_and(|s| !s.trim().is_empty())
+                    .is_none_or(|s| s.trim().is_empty())
             {
                 bail!("数据管理集合标识或名称无效");
             }

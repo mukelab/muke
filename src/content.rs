@@ -285,7 +285,7 @@ pub async fn delete_post_from(app: &App, id: i64, source: Option<&str>) -> Resul
             .fetch_optional(&mut *tx)
             .await?;
     if let Some(expected) = source
-        && !post.as_ref().is_some_and(|row| row.1 == expected)
+        && post.as_ref().is_none_or(|row| row.1 != expected)
     {
         return Err(Error::not_found("插件记录不存在"));
     }
