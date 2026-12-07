@@ -707,6 +707,11 @@ pub async fn remove(app: &App, input: &Value, uninstall: bool) -> Result<Value> 
             .bind(&prefix)
             .execute(&mut *tx)
             .await?;
+        // 卸载即清空插件命名空间存储，与设置清理语义一致
+        sqlx::query("DELETE FROM plugin_storage WHERE plugin=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         for (key, value) in [("enabled", "0"), ("removed", "1")] {
             sqlx::query("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
                 .bind(setting_key(plugin.as_ref(),key))

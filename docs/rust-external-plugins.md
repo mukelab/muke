@@ -66,7 +66,7 @@ frontend/plugin.css   # 可选
 
 失败返回 `{"type":"error","message":"错误原因"}`。主程序收到 `result` 后会关闭 stdin，按循环实现的插件应在读到 EOF 后退出。单条消息最多 8 MB；同步最长 10 分钟，普通调用 30 秒，编译 30 分钟。取消或超时会终止进程组。
 
-声明 `"events": ["posts", "comments", "articles"]` 订阅内容事件（须同时实现 `events` 方法）。调度器最多每 5 秒投递一次自上次游标以来的事件批次（每批最多 200 条）。
+声明 `"events": ["posts", "comments", "articles"]` 订阅内容事件（须同时实现 `events` 方法）。调度器最多每 5 秒投递一次自上次游标以来的事件批次（每批最多 200 条）。事件投递面向独立安装的进程插件；内置插件不参与。卸载插件时其命名空间存储与游标一并清除。
 
 `posts` 仅供 `sync` 使用，每次最多 1000 条。必填 `key`、`content`；可选 `created_at`（RFC3339）、`link`（HTTP/HTTPS）、`meta`、`images`（最多 16 个远程图片 URL）。主程序负责图片下载、去重、删除记录与入库；失败前已提交的条目保留，同一 `key` 不会重复发布。
 
@@ -74,7 +74,7 @@ frontend/plugin.css   # 可选
 
 ## 宿主能力（host_call）
 
-插件在任意任务方法内输出 `host_call`，从 stdin 读取同 `id` 的 `host_result`。所有方法都要求清单 `capabilities` 声明对应能力，未声明即拒绝：
+插件在 `sync`、`events` 等后台任务方法内输出 `host_call`，从 stdin 读取同 `id` 的 `host_result`（`data`、`admin`、`export` 等无任务上下文的调用中不可用）。所有方法都要求清单 `capabilities` 声明对应能力，未声明即拒绝：
 
 | 能力 | 方法与说明 |
 | --- | --- |
