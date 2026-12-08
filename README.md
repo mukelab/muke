@@ -12,7 +12,7 @@ Rust + SQLite 的个人动态、文章与收藏站。单二进制后端，独立
 - 静态导出、Netlify 部署、统一后台任务与取消操作
 - 完整备份恢复、定期备份
 
-当前发布版：**0.5.0**，详见 [变更记录](CHANGELOG.md)。
+当前发布版：**0.6.0**，详见 [变更记录](CHANGELOG.md)。
 
 ## 快速开始
 
@@ -20,8 +20,8 @@ Rust + SQLite 的个人动态、文章与收藏站。单二进制后端，独立
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS
-tar xzf muke-0.5.0-x86_64.tar.gz  # ARM64 使用 aarch64 包
-cd muke-0.5.0
+tar xzf muke-0.6.0-x86_64.tar.gz  # ARM64 使用 aarch64 包
+cd muke-0.6.0
 ./muke check
 ./muke serve
 ```
