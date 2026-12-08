@@ -533,13 +533,12 @@ pub async fn dispatch_events(app: &App) -> Result<()> {
             .await
             .ok()
             .flatten();
-            if let Some(finished) = last_finished {
-                if let Ok(moment) =
+            if let Some(finished) = last_finished
+                && let Ok(moment) =
                     chrono::NaiveDateTime::parse_from_str(&finished, "%Y-%m-%d %H:%M:%S")
-                    && (chrono::Utc::now().timestamp() - moment.and_utc().timestamp()) < 60
-                {
-                    continue;
-                }
+                && (chrono::Utc::now().timestamp() - moment.and_utc().timestamp()) < 60
+            {
+                continue;
             }
         }
         let names: Vec<String> = resources
