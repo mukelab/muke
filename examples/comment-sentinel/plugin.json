@@ -1,0 +1,35 @@
+{
+  "protocol": 1,
+  "runtime": "command",
+  "command": ["python3", "plugin.py"],
+  "id": "comment-sentinel",
+  "name": "评论哨兵",
+  "version": "1.0.0",
+  "description": "订阅新评论事件，流式调用模型逐条评估（正常/可疑/垃圾）并给出理由；审查记录在插件页面查看",
+  "methods": ["sync", "data", "admin", "export", "events"],
+  "events": ["comments"],
+  "capabilities": ["storage", "llm.generate"],
+  "fields": [
+    {
+      "key": "profile",
+      "label": "模型配置 ID",
+      "type": "number",
+      "min": 1,
+      "max": 999999,
+      "default": 1,
+      "hint": "后台「模型」中的配置 ID"
+    }
+  ],
+  "native": {
+    "version": 1,
+    "pages": [
+      {
+        "id": "reviews",
+        "title": "评论审查",
+        "collection": "items",
+        "title_field": "title",
+        "subtitle_field": "subtitle"
+      }
+    ]
+  }
+}

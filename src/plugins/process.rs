@@ -99,7 +99,7 @@ struct ProcessBridge<'a> {
     stdout: &'a mut tokio::io::BufReader<tokio::process::ChildStdout>,
     input: &'a Value,
     app: &'a crate::api::App,
-    ctx: &'a crate::tasks::Context,
+    ctx: Option<&'a crate::tasks::Context>,
     sequence: u32,
 }
 
@@ -198,7 +198,6 @@ pub(super) async fn request(
                         let params = event["params"].clone();
                         let reply = async {
                             let app = host.context("此阶段不能调用主程序能力")?;
-                            let ctx = ctx.context("主程序能力必须在后台任务中调用")?;
                             let mut bridge = ProcessBridge {
                                 stdin: &mut stdin,
                                 stdout: &mut stdout,

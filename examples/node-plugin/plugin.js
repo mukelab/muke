@@ -76,6 +76,7 @@ async function doSync(input) {
       profile,
       instructions: "你是站点分析助手。必须先调用工具了解存储情况，再给出一句话总结。",
       input: "请总结当前插件的存储状态。",
+      stream: true,
       tools: [{
         name: "storage_stats",
         description: "列出插件命名空间存储的全部键",

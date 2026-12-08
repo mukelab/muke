@@ -514,12 +514,15 @@ pub async fn dispatch_events(app: &App) -> Result<()> {
         let Some(last) = rows.last().map(|row| row.0) else {
             continue;
         };
-        let events: Vec<Value> = rows
-            .into_iter()
-            .map(|(id, resource, resource_id, operation, created_at)| {
-                json!({"id": id, "resource": resource, "resource_id": resource_id, "operation": operation, "created_at": created_at})
-            })
-            .collect();
+        let mut events: Vec<Value> = Vec::with_capacity(rows.len());
+        for (id, resource, resource_id, operation, created_at) in rows {
+            let mut event = json!({"id": id, "resource": resource, "resource_id": resource_id, "operation": operation, "created_at": created_at});
+            // 事件附带最小内容快照（500 字截断），插件无须再回查站点内容
+            if let Ok(Some(snapshot)) = event_snapshot(app, &resource, &resource_id).await {
+                event["snapshot"] = snapshot;
+            }
+            events.push(event);
+        }
         let id = plugin.id().to_owned();
         crate::tasks::submit(
             &app.tasks,
@@ -532,6 +535,24 @@ pub async fn dispatch_events(app: &App) -> Result<()> {
         .map_err(crate::tasks::api_error)?;
     }
     Ok(())
+}
+
+/// 事件快照：按资源取白名单字段（正文截 500 字）。删除事件或行已不存在时为空。
+async fn event_snapshot(app: &App, resource: &str, id: &str) -> Result<Option<Value>> {
+    let Ok(id) = id.parse::<i64>() else {
+        return Ok(None);
+    };
+    let row: Option<(String,)> = match resource {
+        "posts" => sqlx::query_as("SELECT content FROM posts WHERE id=?").bind(id),
+        "articles" => sqlx::query_as("SELECT title FROM articles WHERE id=?").bind(id),
+        "comments" => {
+            sqlx::query_as("SELECT author||'：'||content FROM comments WHERE id=?").bind(id)
+        }
+        _ => return Ok(None),
+    }
+    .fetch_optional(&app.db)
+    .await?;
+    Ok(row.map(|(text,)| json!({"text": text.chars().take(500).collect::<String>()})))
 }
 
 pub async fn enabled(app: &App, id: &str) -> Result<Arc<dyn Plugin>> {

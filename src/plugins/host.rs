@@ -30,15 +30,18 @@ fn storage_key(value: &Value) -> Result<String> {
 /// 经它把调用交回插件执行（仅进程插件调用链提供）。
 pub async fn call(
     app: &App,
-    ctx: &crate::tasks::Context,
+    ctx: Option<&crate::tasks::Context>,
     input: &Value,
     method: &str,
     params: &Value,
     tools: Option<&mut dyn crate::llm::ToolBridge>,
 ) -> Result<Value> {
+    // 只读能力（storage.get/list、http.fetch）允许无任务上下文调用——
+    // data/admin/export 页面需要读取；写入与模型仍要求后台任务（可取消、可记账）
     let plugin = input["plugin"].as_str().context("插件标识缺失")?;
     match method {
         "llm.generate" => {
+            let ctx = ctx.context("模型调用必须在后台任务中执行")?;
             declares(input, "llm.generate")?;
             if params.get("tools").is_some_and(Value::is_array) {
                 declares(input, "llm.tools")?;
@@ -63,6 +66,7 @@ pub async fn call(
             })
         }
         "storage.set" => {
+            ctx.context("存储写入必须在后台任务中执行")?;
             declares(input, "storage")?;
             let key = storage_key(&params["key"])?;
             let value = params.get("value").context("缺少 value")?;
@@ -80,6 +84,7 @@ pub async fn call(
             Ok(json!({"ok": true}))
         }
         "storage.delete" => {
+            ctx.context("存储写入必须在后台任务中执行")?;
             declares(input, "storage")?;
             let key = storage_key(&params["key"])?;
             sqlx::query("DELETE FROM plugin_storage WHERE plugin=? AND key=?")
@@ -148,7 +153,7 @@ pub async fn call(
                     // 出站仍受能力声明与安装信任约束
                     true,
                     4 * 1024 * 1024,
-                    &ctx.stop,
+                    ctx.map(|ctx| &ctx.stop).unwrap_or(&app.shutdown),
                 )
                 .await?;
             Ok(json!({"status": status, "body": String::from_utf8_lossy(&body).into_owned()}))

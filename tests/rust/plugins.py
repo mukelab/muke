@@ -39,11 +39,14 @@ def main():
             def do_POST(self):
                 length=int(self.headers.get('Content-Length') or 0);self.rfile.read(length)
                 if urlsplit(self.path).path=='/v1/messages':
+                    # SSE：流式与非流式调用共用（data: 行包装）
                     rounds=state.get('model_rounds') or []
-                    body=rounds.pop(0).encode() if rounds else b'{"stop_reason":"end_turn","content":[{"type":"text","text":"fallback summary"}],"usage":{"input_tokens":1,"output_tokens":1}}'
+                    fallback='[{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}]'
+                    events=json.loads(rounds.pop(0) if rounds else fallback)
+                    body=b''.join(f'data: {json.dumps(event,ensure_ascii=False)}\n\n'.encode() for event in events)
                 else:
                     body=b'{}'
-                self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
+                self.send_response(200);self.send_header('Content-Type','text/event-stream');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
             def do_CONNECT(self):
                 if self.path.endswith(':443'):
                     self.send_error(502);return
@@ -357,8 +360,8 @@ def main():
             assert 'hostapi' in stored and '"status":200' in stored,stored
             # 模型工具回调桥：python-demo 经 llm.generate+tools → 模型调 storage_stats → 终态
             state['model_rounds']=[
-                '{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"storage_stats","input":{}}],"usage":{"input_tokens":8,"output_tokens":3}}',
-                '{"stop_reason":"end_turn","content":[{"type":"text","text":"存储含 2 个键，状态正常"}],"usage":{"input_tokens":12,"output_tokens":6}}',
+                "[{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 8}}}, {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"tool_use\", \"id\": \"t1\", \"name\": \"storage_stats\", \"input\": {}}}, {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"{}\"}}, {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"tool_use\"}, \"usage\": {\"output_tokens\": 3}}]",
+                "[{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 12}}}, {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"\u5b58\u50a8\u542b 2 \u4e2a\u952e\uff0c\u72b6\u6001\u6b63\u5e38\"}}, {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\"}, \"usage\": {\"output_tokens\": 6}}]",
             ]
             status,result=admin.call('save-llm-profile',{'name':'fixture','protocol':'anthropic','base_url':f'http://127.0.0.1:{proxy.server_port}/v1','model':'fx','max_tokens':1024,'api_key':'k'})
             assert status==200,result
@@ -370,6 +373,30 @@ def main():
                 summary=db.execute("SELECT value FROM plugin_storage WHERE plugin='python-demo' AND key='ai_summary'").fetchone()[0]
             assert analysis and '存储含 2 个键' in analysis[0],analysis
             assert '"tools":1' in summary,summary
+            # 狗粮：评论哨兵——事件快照 + 流式模型评估 + storage 结论 + data 端点
+            state['model_rounds']=[
+                json.dumps([
+                    {"type":"message_start","message":{"usage":{"input_tokens":9}}},
+                    {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"{\"verdict\":\"spam\",\"reason\":\"广告推广\"}"}},
+                    {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":4}},
+                ],ensure_ascii=False),
+            ]
+            sentinel_repo=root/'sentinel-repo'; shutil.copytree(ROOT/'examples/comment-sentinel',sentinel_repo)
+            subprocess.run(['git','init','-q',str(sentinel_repo)],check=True)
+            status,result=admin.call('install-plugin',{'source_kind':'local','source':str(sentinel_repo),'path':''})
+            assert status==200,result
+            assert done(result['task_id'])['state']=='succeeded'
+            assert admin.call('save-plugin',{'id':'comment-sentinel','enabled':1,'values':{'profile':1}})[0]==200
+            target_id=admin.call('posts')[1]['posts'][0]['id']
+            status,result=admin.call('comment',{'kind':'post','target':target_id,'author':'狗粮','content':'加微信低价引流广告'})
+            assert status in (200,201,429),result
+            if status in (200,201):
+                until(lambda:sqlite3.connect(data/'blog.sqlite').execute("SELECT 1 FROM plugin_storage WHERE plugin='comment-sentinel' AND key LIKE 'comment:%'").fetchone() is not None,45)
+                with sqlite3.connect(data/'blog.sqlite') as db:
+                    verdict=db.execute("SELECT value FROM plugin_storage WHERE plugin='comment-sentinel' AND key LIKE 'comment:%'").fetchone()[0]
+                assert '垃圾' in verdict and '广告' in verdict,verdict
+                data_result=guest.call('plugin-data',id='comment-sentinel')
+                assert data_result[0]==200 and any('垃圾' in (item.get('title') or '') for item in data_result[1]['data']['items']),data_result
             # Node.js 参考插件：安装 + sync 冒烟
             node_repo=root/'node-repo'; shutil.copytree(ROOT/'examples/node-plugin',node_repo)
             subprocess.run(['git','init','-q',str(node_repo)],check=True)
