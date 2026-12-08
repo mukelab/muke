@@ -14,3 +14,5 @@ cookies*.txt
 /target/
 /tests/rust/__pycache__/
 /muke-plugins/
+
+__pycache__/
