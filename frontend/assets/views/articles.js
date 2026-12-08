@@ -19,7 +19,7 @@ export function articleText(a) {
  return a._text;
 }
 
-export function articleExcerpt(a) { const t = articleText(a); return a.excerpt ?? t.slice(0, 110) + (t.length > 110 ? '…' : ''); }
+export function articleExcerpt(a) { const t = articleText(a); return (a.summary || a.excerpt) ?? (t.slice(0, 110) + (t.length > 110 ? '…' : '')); }
 
 export function readingMinutes(a) { return Math.max(1, Math.ceil((a.text_length ?? articleText(a).length) / (o('reading_chars_per_minute', 500) || 500))); }
 

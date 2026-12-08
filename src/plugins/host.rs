@@ -6,7 +6,13 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 /// manifest 允许声明的主程序能力
-pub const CAPABILITIES: &[&str] = &["llm.generate", "llm.tools", "storage", "http.fetch"];
+pub const CAPABILITIES: &[&str] = &[
+    "llm.generate",
+    "llm.tools",
+    "storage",
+    "http.fetch",
+    "content.summary",
+];
 
 fn declares(input: &Value, capability: &str) -> Result<()> {
     if !input["capabilities"]
@@ -111,6 +117,25 @@ pub async fn call(
                 "key": key,
                 "value": serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null),
             })).collect::<Vec<_>>()}))
+        }
+        "content.summary" => {
+            declares(input, "content.summary")?;
+            ctx.context("内容写入必须在后台任务中执行")?;
+            let article = params["article"].as_i64().context("缺少文章 ID")?;
+            let summary = params["summary"].as_str().context("缺少摘要文本")?;
+            if summary.chars().count() > 200 {
+                bail!("摘要超过 200 字上限");
+            }
+            let updated = sqlx::query("UPDATE articles SET summary=? WHERE id=? AND draft=0")
+                .bind(summary.trim())
+                .bind(article)
+                .execute(&app.db)
+                .await?
+                .rows_affected();
+            if updated == 0 {
+                bail!("文章不存在或为草稿");
+            }
+            Ok(json!({"ok": true}))
         }
         "http.fetch" => {
             declares(input, "http.fetch")?;

@@ -1,0 +1,30 @@
+{
+  "protocol": 1,
+  "runtime": "command",
+  "command": ["python3", "plugin.py"],
+  "id": "article-digest",
+  "name": "文章摘要",
+  "version": "1.0.0",
+  "description": "新文章发布后自动生成一句话摘要，写回文章卡片的时间线内容区（不另发动态）",
+  "methods": ["sync", "data", "admin", "export", "events"],
+  "events": ["articles"],
+  "capabilities": ["storage", "http.fetch", "llm.generate", "content.summary"],
+  "fields": [
+    {
+      "key": "site_url",
+      "label": "站点地址",
+      "type": "text",
+      "default": "http://127.0.0.1:8765",
+      "hint": "如 https://mukee.top，用于读取文章正文"
+    },
+    {
+      "key": "profile",
+      "label": "模型配置 ID",
+      "type": "number",
+      "min": 1,
+      "max": 999999,
+      "default": 1,
+      "hint": "后台「模型」中的配置 ID"
+    }
+  ]
+}

@@ -98,13 +98,13 @@ def main():
         def content_snapshot():
             with sqlite3.connect(data/'blog.sqlite') as db:
                 return {table:db.execute('SELECT * FROM '+table+' ORDER BY rowid').fetchall() for table in ['posts','articles','article_revisions','comments','post_likes','settings']}
-        before = content_snapshot()
         def start_rust(extra_env=None):
             p = subprocess.Popen(command+['serve','--listen',rust_url.removeprefix('http://'),'--frontend',str(ROOT/'frontend')], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=extra_env or env, cwd=root)
             processes.append(p)
             wait_ready(rust_url,p)
             return p
         rust = start_rust()
+        before = content_snapshot()   # 迁移完成后再取基线（含新增列）
         def cli(*parts):
             return subprocess.check_output(command+list(parts),text=True,env=env,cwd=root).strip()
         for case in expected['cases']:

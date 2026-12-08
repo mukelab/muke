@@ -373,6 +373,26 @@ def main():
                 summary=db.execute("SELECT value FROM plugin_storage WHERE plugin='python-demo' AND key='ai_summary'").fetchone()[0]
             assert analysis and '存储含 2 个键' in analysis[0],analysis
             assert '"tools":1' in summary,summary
+            # 文章摘要插件：摘要写回文章 summary（content.summary 宿主能力），不另发动态
+            state['model_rounds']=["[{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 9}}}, {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"AI 摘要：\"}}, {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"把组合能力交还给作者，是插件平台的第一性原理。\"}}, {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\"}, \"usage\": {\"output_tokens\": 4}}]"]
+            digest_repo=root/'digest-repo'; shutil.copytree(ROOT/'examples/article-digest',digest_repo)
+            subprocess.run(['git','init','-q',str(digest_repo)],check=True)
+            status,result=admin.call('install-plugin',{'source_kind':'local','source':str(digest_repo),'path':''})
+            assert status==200,result
+            assert done(result['task_id'])['state']=='succeeded'
+            assert admin.call('save-plugin',{'id':'article-digest','enabled':1,'values':{'site_url':base,'profile':1}})[0]==200
+            long_body='插件平台的第一性原理是把组合能力交还给作者，让每个站点的形态由其作者决定。'*30
+            status,result=admin.call('save-article',{'title':'平台随笔','content':long_body,'format':'md'})
+            assert status==200,result
+            until(lambda:sqlite3.connect(data/'blog.sqlite').execute("SELECT summary FROM articles WHERE title='平台随笔'").fetchone()[0]!='',60)
+            with sqlite3.connect(data/'blog.sqlite') as db:
+                row=db.execute("SELECT summary FROM articles WHERE title='平台随笔'").fetchone()
+            assert '组合能力' in row[0],row
+            articles=guest.call('articles')[1]
+            teaser=next(a for a in articles['articles'] if a['title']=='平台随笔')
+            assert '组合能力' in teaser['summary'],teaser
+            assert not sqlite3.connect(data/'blog.sqlite').execute("SELECT 1 FROM posts WHERE source='article-digest'").fetchone()
+            print('PASS: 文章摘要写回原文（content.summary + 时间线摘要展示，无额外动态）',flush=True)
             # 狗粮：评论哨兵——事件快照 + 流式模型评估 + storage 结论 + data 端点
             state['model_rounds']=[
                 json.dumps([

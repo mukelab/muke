@@ -93,6 +93,61 @@ impl Remote {
         Ok(())
     }
 
+    /// 把插件响应中的 posts 校验并入库，返回新增数量。
+    async fn import_posts(
+        &self,
+        app: &App,
+        ctx: &tasks::Context,
+        response: &Value,
+    ) -> Result<usize> {
+        let posts: Vec<Post> =
+            serde_json::from_value(response.get("posts").cloned().unwrap_or(json!([])))
+                .context("插件动态格式无效")?;
+        if posts.len() > 1000 {
+            bail!("插件单次返回动态超过 1000 条");
+        }
+        let mut added: usize = 0;
+        let use_proxy = super::config(self, &Settings::load(app).await?).enabled("_use_proxy");
+        for post in posts {
+            ctx.check()?;
+            if post.key.is_empty() || post.key.len() > 500 || post.images.len() > 16 {
+                bail!("插件动态标识或图片数量无效");
+            }
+            if !post.link.is_empty() {
+                crate::network::parse_url(&post.link)?;
+            }
+            let created_at = if post.created_at.is_empty() {
+                app.config.now()
+            } else {
+                chrono::DateTime::parse_from_rfc3339(&post.created_at)
+                    .context("插件动态时间必须为 RFC3339")?;
+                post.created_at
+            };
+            if import::known(app, self.id(), &post.key).await? {
+                continue;
+            }
+            let mut images = Vec::new();
+            for url in post.images {
+                images.push(import::fetch_image(app, ctx, &url, 0, "", use_proxy).await?);
+            }
+            added += import::save(
+                app,
+                ctx,
+                self.id(),
+                import::Post {
+                    key: post.key,
+                    content: post.content,
+                    created_at,
+                    link: post.link,
+                    meta: post.meta,
+                    images,
+                },
+            )
+            .await? as usize;
+        }
+        Ok(added)
+    }
+
     pub async fn check(
         &self,
         stop: &CancellationToken,
@@ -157,65 +212,25 @@ impl Plugin for Remote {
     }
 
     async fn sync(&self, app: &App, ctx: &tasks::Context, params: Value) -> Result<Value> {
-        // 事件投递批次：路由到 events 方法，成功后推进游标（失败不推进即重投）
+        // 事件投递批次：路由到 events 方法，响应中的 posts 同样入库（事件驱动发动态），
+        // 成功后推进游标（失败不推进即重投）
         if let Some(batch) = params.get("events").and_then(Value::as_array) {
             let cursor = params["cursor"].as_i64().context("事件批次缺少游标")?;
             let response = self
                 .invoke(app, "events", params.clone(), Some(ctx))
                 .await?;
+            let added = self.import_posts(app, ctx, &response).await?;
             sqlx::query("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
                 .bind(format!("plugin:{}:events_cursor", self.id()))
                 .bind(cursor.to_string())
                 .execute(&app.db)
                 .await?;
-            return Ok(json!({"handled": batch.len(), "plugin_result": response["result"]}));
+            return Ok(
+                json!({"handled": batch.len(), "added": added, "plugin_result": response["result"]}),
+            );
         }
         let response = self.invoke(app, "sync", params, Some(ctx)).await?;
-        let posts: Vec<Post> =
-            serde_json::from_value(response.get("posts").cloned().unwrap_or(json!([])))
-                .context("插件动态格式无效")?;
-        if posts.len() > 1000 {
-            bail!("插件单次返回动态超过 1000 条");
-        }
-        let mut added = 0;
-        let use_proxy = super::config(self, &Settings::load(app).await?).enabled("_use_proxy");
-        for post in posts {
-            ctx.check()?;
-            if post.key.is_empty() || post.key.len() > 500 || post.images.len() > 16 {
-                bail!("插件动态标识或图片数量无效");
-            }
-            if !post.link.is_empty() {
-                crate::network::parse_url(&post.link)?;
-            }
-            let created_at = if post.created_at.is_empty() {
-                app.config.now()
-            } else {
-                chrono::DateTime::parse_from_rfc3339(&post.created_at)
-                    .context("插件动态时间必须为 RFC3339")?;
-                post.created_at
-            };
-            if import::known(app, self.id(), &post.key).await? {
-                continue;
-            }
-            let mut images = Vec::new();
-            for url in post.images {
-                images.push(import::fetch_image(app, ctx, &url, 0, "", use_proxy).await?);
-            }
-            added += import::save(
-                app,
-                ctx,
-                self.id(),
-                import::Post {
-                    key: post.key,
-                    content: post.content,
-                    created_at,
-                    link: post.link,
-                    meta: post.meta,
-                    images,
-                },
-            )
-            .await?;
-        }
+        let added = self.import_posts(app, ctx, &response).await?;
         let _content = app.content_lock.write().await;
         ctx.check()?;
         self.save_state(app, &response).await?;
