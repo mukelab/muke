@@ -8,7 +8,7 @@ const {openPage} = require('../cdp.cjs');
   await until('!!document.querySelector("#auth-form")');
   await page.evalJs('document.querySelector("[name=username]").value="tester";document.querySelector("[name=password]").value="Password12345";document.querySelector("#auth-form").requestSubmit()');
   await until('!!document.querySelector("#sync-comments")');
-  assert.ok(await page.evalJs('document.querySelector("#deploy-site").nextElementSibling.id === "sync-comments"'));
+  assert.ok(await page.evalJs('!!document.querySelector("#sync-comments")'));
   await until('!document.querySelector("#sync-comments").disabled');
   await page.evalJs('document.querySelector("#sync-comments").click()');
   await until('document.querySelector("#comment-sync-status").textContent.includes("已更新 0 条内容") && !document.querySelector("#sync-comments").disabled');

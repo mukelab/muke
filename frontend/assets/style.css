@@ -565,3 +565,42 @@ img.comment-avatar{object-fit:cover}
 .remove-choice span{font-size:12px;color:var(--muted);line-height:1.5}
 .remove-choice-danger:has(input:checked){border-color:#de4f58;background:#fdf0f1}
 .remove-choice-danger input{accent-color:#de4f58}
+/* ===== 后台统一组件层 ===== */
+/* 页内分段页签（评论管理等）：与主页签同款的下划线风格，尺寸收敛 */
+.sub-tabs{display:flex;gap:4px;margin-bottom:18px;border-bottom:1px solid var(--line)}
+.sub-tabs .tab{position:relative;display:flex;align-items:center;padding:10px 16px;font-size:14px;font-weight:600;color:var(--muted);min-height:44px}
+.sub-tabs .tab:hover{background:var(--hover)}
+.sub-tabs .tab.selected{color:#0f1419;font-weight:700}
+.sub-tabs .tab.selected:after{content:"";position:absolute;bottom:-1px;left:18%;right:18%;height:3px;border-radius:3px;background:var(--blue)}
+/* 侧栏数据卡：统一「标签左 · 数值右」行式组件 */
+.stat-list{display:flex;flex-direction:column}
+.stat-list .stat-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
+.stat-list .stat-row:last-child{border-bottom:0}
+.stat-list .stat-row span{font-size:13px;color:var(--muted)}
+.stat-list .stat-row strong{font-size:15px;font-weight:800;color:#0f1419;font-variant-numeric:tabular-nums}
+/* 面板操作行：替代在面板内误用的 dialog-actions */
+.panel-actions{display:flex;align-items:center;gap:10px;margin-top:18px;flex-wrap:wrap}
+.panel-actions .primary,.panel-actions .secondary{width:auto;padding:9px 18px;font-size:13px}
+.panel-links{display:flex;align-items:center;gap:16px;margin-top:12px;flex-wrap:wrap}
+/* 通用行列表（模型配置等）：左侧主体 + 右侧动作 */
+.item-list{display:flex;flex-direction:column}
+.item-list .item-row{display:flex;align-items:center;gap:12px;padding:11px 2px;border-bottom:1px solid var(--line)}
+.item-list .item-row:last-child{border-bottom:0}
+.item-list .item-main{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
+.item-list .item-main strong{font-size:14px;color:#0f1419;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item-list .item-main span{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item-list .item-row .text-link{flex-shrink:0}
+/* 参数页分组标题：小节线 + 弱化大写 */
+.option-group>h4{display:flex;align-items:center;gap:10px;font-size:12px;font-weight:700;letter-spacing:1.5px;color:var(--muted);text-transform:uppercase;margin:0 0 14px}
+.option-group>h4:after{content:"";flex:1;height:1px;background:var(--line)}
+.option-group{margin-bottom:24px}
+.option-group:last-of-type{margin-bottom:0}
+/* 资料/封面编辑预览框统一：空态虚线提示可上传 */
+.avatar-edit-preview{width:62px;height:62px;font-size:25px}
+.cover-edit-preview{width:220px;height:74px;border-radius:10px;background:var(--bg-field)}
+.cover-edit-preview:not(:has(img)){border:1px dashed #c8d2d9}
+.cover-edit-preview .small-label{font-size:11px}
+/* 表单网格（两列） */
+.form-grid-2{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
+/* 统计行兼容旧结构迁移 */
+.admin-side-card .section-heading{margin-bottom:4px}
