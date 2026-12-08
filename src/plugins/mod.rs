@@ -500,6 +500,48 @@ pub async fn dispatch_events(app: &App) -> Result<()> {
         }
         let cursor_key = format!("plugin:{}:events_cursor", plugin.id());
         let cursor = settings.number(&cursor_key);
+        // 投递节流：该插件已有排队/执行中的任务则等待；最近一次失败未满 60 秒则退避，
+        // 避免故障插件（如模型接口异常）造成每 5 秒一次的任务风暴打爆上游
+        let active: i64 = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM jobs WHERE resource=? AND state IN ('queued','running'))",
+        )
+        .bind(format!("plugin:{}", plugin.id()))
+        .fetch_one(&app.tasks)
+        .await
+        .unwrap_or(0);
+        if active != 0 {
+            continue;
+        }
+        let recent_failure: Option<String> = sqlx::query_scalar(
+            "SELECT error FROM jobs WHERE resource=? AND state='failed' ORDER BY id DESC LIMIT 1",
+        )
+        .bind(format!("plugin:{}", plugin.id()))
+        .fetch_optional(&app.tasks)
+        .await
+        .ok()
+        .flatten();
+        if let Some(error) = recent_failure
+            && error.contains("插件执行失败")
+        {
+            // 简易退避：游标未推进说明上轮失败，跳过本轮调度；
+            // 下次成功（手动同步等）后自然恢复
+            let last_finished: Option<String> = sqlx::query_scalar(
+                "SELECT finished_at FROM jobs WHERE resource=? AND state='failed' ORDER BY id DESC LIMIT 1",
+            )
+            .bind(format!("plugin:{}", plugin.id()))
+            .fetch_optional(&app.tasks)
+            .await
+            .ok()
+            .flatten();
+            if let Some(finished) = last_finished {
+                if let Ok(moment) =
+                    chrono::NaiveDateTime::parse_from_str(&finished, "%Y-%m-%d %H:%M:%S")
+                    && (chrono::Utc::now().timestamp() - moment.and_utc().timestamp()) < 60
+                {
+                    continue;
+                }
+            }
+        }
         let names: Vec<String> = resources
             .iter()
             .filter_map(|value| value.as_str().map(str::to_owned))

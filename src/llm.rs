@@ -521,12 +521,15 @@ async fn model_call(
     stream: bool,
 ) -> anyhow::Result<Value> {
     if stream {
+        // 部分 SSE 网关在缺少 Accept 头时提前断流
+        let mut headers = headers.to_vec();
+        headers.push(("Accept".into(), "text/event-stream".into()));
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let consumer = consume_stream(&mut rx, ctx, &profile.protocol);
         let request = app.network.request_tap(
             address,
             "POST",
-            headers,
+            &headers,
             Some(serde_json::to_vec(body)?),
             None,
             Duration::from_secs(300),
@@ -901,7 +904,8 @@ pub async fn generate(
     ctx.log(&format!("模型调用：{} / {}\n", profile.name, profile.model))
         .await?;
     let result = async {
-        let (address, headers, body) = payload(&profile, instructions, input);
+        let (address, headers, body) =
+            payload_round(&profile, instructions, input, None, &[], stream);
         let value = model_call(app, ctx, &profile, &address, &headers, &body, stream).await?;
         let mut result = response(&profile.protocol, &value)?;
         result["model"] = json!(profile.model);
