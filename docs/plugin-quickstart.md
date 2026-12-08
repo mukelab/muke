@@ -91,6 +91,27 @@ emit({"type": "host_call", "id": "2", "method": "llm.generate",
 - [评论哨兵](../examples/comment-sentinel)——新评论 → 流式模型评估 → 结论入库
 - [文章摘要](../examples/article-digest)——新文章 → 摘要写回文章卡（`content.summary` 能力）
 
+## 不想写样板？用 SDK
+
+上面的协议循环（emit/host_call/工具回调）已封装成包：
+
+```sh
+pip install git+https://github.com/mukelab/muke#subdirectory=sdk/python   # Python ≥3.9
+npm install github:mukelab/muke#sdk-node                                   # Node ≥18（或 directory=sdk/node）
+```
+
+```python
+from muke_plugin import serve, host_call
+
+def sync(request):
+    result = host_call("http.fetch", {"url": (request["config"] or {}).get("fetch_url")})
+    return {"posts": [{"key": "n", "content": result["body"][:60]}]}
+
+serve(id="hello", version="1.0.0", sync=sync)
+```
+
+完整示例见 [sdk-demo](../examples/sdk-demo)（含工具回调与事件订阅）。也可以像示例那样把 `muke_plugin/` 直接随插件目录分发，零安装依赖。
+
 ## 速查
 
 | 消息 | 方向 | 用途 |

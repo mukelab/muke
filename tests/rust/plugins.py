@@ -71,6 +71,8 @@ def main():
 <entry><link href="https://weibo.com/status/456"/><title>Second weibo</title></entry></feed>'''
                     elif path=='/redirect-image':
                         status=302;headers['Location']='http://127.0.0.1/private-image';body=b''
+                    elif path=='/index.json':
+                        body=json.dumps({'plugins':[{'id':'demo','name':'演示插件','description':'索引条目','repo':'https://github.com/mukelab/muke-plugins','path':'plugins/demo'}]},ensure_ascii=False).encode()
                     elif path=='/hostapi':
                         body=b'{"ok": true, "source": "hostapi"}'
                     elif path=='/private-image':raise AssertionError('SSRF reached fixture')
@@ -393,6 +395,31 @@ def main():
             assert '组合能力' in teaser['summary'],teaser
             assert not sqlite3.connect(data/'blog.sqlite').execute("SELECT 1 FROM posts WHERE source='article-digest'").fetchone()
             print('PASS: 文章摘要写回原文（content.summary + 时间线摘要展示，无额外动态）',flush=True)
+            # 插件索引：覆盖 plugin_index_url 指向夹具，断言发现 action 返回条目
+            assert admin.call('save-settings',{'plugin_index_url':f'http://127.0.0.1:{proxy.server_port}/index.json'})[0]==200
+            status,index=admin.call('plugin-index')
+            assert status==200 and index['plugins'][0]['id']=='demo',index
+            assert guest.call('plugin-index')[0]==401
+            print('PASS: 插件索引发现（可配置 URL、管理员专属）',flush=True)
+            # SDK 全链路：muke-plugin 包（vendor 分发）的 sync/http.fetch/工具回调/events
+            state['model_rounds']=["[{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 9}}}, {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"SDK 工具链\"}}, {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"已就绪：键位齐全\"}}, {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\"}, \"usage\": {\"output_tokens\": 4}}]"]
+            sdk_repo=root/'sdk-repo'; shutil.copytree(ROOT/'examples/sdk-demo',sdk_repo)
+            subprocess.run(['git','init','-q',str(sdk_repo)],check=True)
+            status,result=admin.call('install-plugin',{'source_kind':'local','source':str(sdk_repo),'path':''})
+            assert status==200,result
+            assert done(result['task_id'])['state']=='succeeded'
+            assert admin.call('save-plugin',{'id':'sdk-demo','enabled':1,'values':{'fetch_url':f'http://127.0.0.1:{proxy.server_port}/hostapi','ai_profile':1}})[0]==200
+            sync_job=done(admin.call('sync-plugin',{'id':'sdk-demo'})[1]['task_id'])
+            assert sync_job['state']=='succeeded',sync_job
+            with sqlite3.connect(data/'blog.sqlite') as db:
+                keys=db.execute("SELECT source_key FROM posts WHERE source='sdk-demo' ORDER BY id").fetchall()
+                fetch_ok=db.execute("SELECT value FROM plugin_storage WHERE plugin='sdk-demo' AND key='last_fetch'").fetchone()
+            assert any(k[0].startswith('fetch:') for k in keys),keys
+            assert any(k[0]=='ai-summary' for k in keys),keys
+            assert 'hostapi' in (fetch_ok or ['',''])[0],fetch_ok
+            data_result=guest.call('plugin-data',id='sdk-demo')
+            assert data_result[0]==200 and any(i['title']=='last_fetch' for i in data_result[1]['data']['items'])
+            print('PASS: SDK 全链路（serve/host_call/工具回调/events/data 端点）',flush=True)
             # 狗粮：评论哨兵——事件快照 + 流式模型评估 + storage 结论 + data 端点
             state['model_rounds']=[
                 json.dumps([

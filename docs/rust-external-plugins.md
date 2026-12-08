@@ -1,6 +1,6 @@
 # 独立插件（进程协议）
 
-插件使用独立 Git 仓库，通过 JSON 进程协议与 MUKE 通信，无须重编译主程序或重启。默认使用 Cargo 工程；声明 `runtime: "command"` 的插件以任意语言解释器运行（sidecar 模式）。**新手从 [五分钟快速上手](plugin-quickstart.md) 开始**；完整参考实现见 [Python 示例](../examples/python-plugin)、[Node.js 示例](../examples/node-plugin)、[评论哨兵](../examples/comment-sentinel)与[文章摘要](../examples/article-digest)。
+插件使用独立 Git 仓库，通过 JSON 进程协议与 MUKE 通信，无须重编译主程序或重启。默认使用 Cargo 工程；声明 `runtime: "command"` 的插件以任意语言解释器运行（sidecar 模式）。**新手从 [五分钟快速上手](plugin-quickstart.md) 开始**，Python/Node 开发者可直接用 [SDK](../sdk)（`serve()` + `host_call()` 免写协议样板）；完整参考实现见 [Python 示例](../examples/python-plugin)、[Node.js 示例](../examples/node-plugin)、[评论哨兵](../examples/comment-sentinel)与[文章摘要](../examples/article-digest)。
 
 ## 安装
 
@@ -9,7 +9,7 @@
 - **GitHub**：公开仓库地址 `https://github.com/作者/仓库`，拉取默认分支。
 - **本地**：MUKE 服务机器上的 Git 仓库绝对路径，包含未提交修改，忽略 `.git/` 和 `target/`。
 
-多插件仓库先点击「扫描仓库」，选择插件子目录，再点击「编译并安装」，任务页可查看日志和取消。成功后刷新页面、填写配置并启用。更新使用「更新并重新编译」；失败或取消保留旧安装。
+**官方插件**：安装面板自动读取插件索引（muke-plugins 仓库的 `plugins/index.json`，收录即被一键发现；站点设置 `plugin_index_url` 可指向自建索引）。手动安装：，选择插件子目录，再点击「编译并安装」，任务页可查看日志和取消。成功后刷新页面、填写配置并启用。更新使用「更新并重新编译」；失败或取消保留旧安装。
 
 服务账号需能运行 Git；Cargo 插件还需要 Rust/Cargo 和 C 编译工具并访问依赖源或缓存（示例要求 Rust 1.91+，Cargo 缓存默认位于数据目录的 `runtime/plugin-cargo/`）。**command 运行时**只要求服务机器上有对应解释器（如 `python3`），安装即打包整个插件目录，无需编译。
 

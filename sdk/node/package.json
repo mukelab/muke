@@ -1,0 +1,12 @@
+{
+  "name": "muke-plugin",
+  "version": "1.0.0",
+  "description": "SDK for muke process plugins: protocol loop, host calls and tool callbacks without the boilerplate",
+  "main": "index.js",
+  "type": "commonjs",
+  "license": "MIT",
+  "repository": "mukelab/muke",
+  "homepage": "https://github.com/mukelab/muke/blob/master/docs/plugin-quickstart.md",
+  "keywords": ["muke", "plugin"],
+  "engines": { "node": ">=18" }
+}

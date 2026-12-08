@@ -1,0 +1,20 @@
+[project]
+name = "muke-plugin"
+version = "1.0.0"
+description = "SDK for muke process plugins: protocol loop, host calls and tool callbacks without the boilerplate"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+authors = [{ name = "mukelab" }]
+classifiers = ["Programming Language :: Python :: 3", "Topic :: Software Development :: Libraries"]
+
+[project.urls]
+Homepage = "https://github.com/mukelab/muke"
+Documentation = "https://github.com/mukelab/muke/blob/master/docs/plugin-quickstart.md"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["muke_plugin*"]

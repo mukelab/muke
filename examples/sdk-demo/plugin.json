@@ -1,0 +1,29 @@
+{
+  "protocol": 1,
+  "runtime": "command",
+  "command": ["python3", "plugin.py"],
+  "id": "sdk-demo",
+  "name": "SDK 示例（Python）",
+  "version": "1.0.0",
+  "description": "用 muke-plugin SDK 写的示例：宿主调用、工具回调、事件订阅各一段",
+  "methods": ["sync", "data", "admin", "export", "events"],
+  "events": ["posts"],
+  "capabilities": ["storage", "http.fetch", "llm.generate", "llm.tools"],
+  "fields": [
+    {
+      "key": "fetch_url",
+      "label": "HTTP 抓取地址",
+      "type": "text",
+      "hint": "sync 时经宿主抓取并计数发动态"
+    },
+    {
+      "key": "ai_profile",
+      "label": "模型配置 ID（0 关闭工具演示）",
+      "type": "number",
+      "min": 0,
+      "max": 999999,
+      "default": 0,
+      "hint": "sync 时演示：模型调用 storage_keys 工具再总结"
+    }
+  ]
+}

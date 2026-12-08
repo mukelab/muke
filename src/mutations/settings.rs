@@ -181,7 +181,7 @@ pub(super) async fn validate(app: &App, input: &Value) -> Result<Vec<(String, St
                     "cover_badge" | "feed_time_custom" => 30,
                     "smtp_host" | "smtp_user" | "notify_email" | "akismet_key" => 100,
                     "smtp_pass" | "comment_embed_url" | "giscus_repo" | "giscus_repo_id"
-                    | "giscus_category_id" | "http_proxy" => 200,
+                    | "giscus_category_id" | "http_proxy" | "plugin_index_url" => 200,
                     "locale" => 12,
                     _ => continue,
                 };
@@ -197,6 +197,13 @@ pub(super) async fn validate(app: &App, input: &Value) -> Result<Vec<(String, St
                     && !string.starts_with("https://")
                 {
                     return Err(Error::invalid("评论嵌入地址需以 http(s):// 开头"));
+                }
+                if key == "plugin_index_url"
+                    && !string.is_empty()
+                    && !string.starts_with("http://")
+                    && !string.starts_with("https://")
+                {
+                    return Err(Error::invalid("插件索引地址需以 http(s):// 开头"));
                 }
                 if key == "http_proxy"
                     && !string.is_empty()

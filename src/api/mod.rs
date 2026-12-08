@@ -114,6 +114,44 @@ pub async fn api(
             session.require_admin()?;
             crate::plugins::admin_list(&app).await?
         }
+        "plugin-index" => {
+            session.require_admin()?;
+            // 官方插件索引：默认指向 muke-plugins 仓库，可用 plugin_index_url 覆盖
+            let settings = Settings::load(&app).await?;
+            let url = {
+                let custom = settings.get("plugin_index_url");
+                if custom.is_empty() {
+                    "https://raw.githubusercontent.com/mukelab/muke-plugins/master/plugins/index.json"
+                } else {
+                    custom
+                }
+            };
+            let (status, body) = app
+                .network
+                .request(
+                    url,
+                    "GET",
+                    &[],
+                    None,
+                    None,
+                    std::time::Duration::from_secs(20),
+                    // 索引地址是管理员设置，允许指向内网 raw 服务（与 http.fetch 能力一致）
+                    true,
+                    1024 * 1024,
+                    &app.shutdown,
+                )
+                .await
+                .map_err(|error| Error::invalid(format!("插件索引获取失败：{error}")))?;
+            if !(200..300).contains(&status) {
+                return Err(Error::invalid(format!("插件索引服务返回 HTTP {status}")));
+            }
+            let index: Value =
+                serde_json::from_slice(&body).map_err(|_| Error::invalid("插件索引格式无效"))?;
+            if !index["plugins"].is_array() {
+                return Err(Error::invalid("插件索引缺少 plugins 数组"));
+            }
+            index
+        }
         "plugin-environment" => {
             session.require_admin()?;
             crate::plugins::install::environment().await

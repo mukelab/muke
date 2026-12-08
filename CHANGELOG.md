@@ -2,6 +2,10 @@
 
 ## 0.6.0
 
+- **插件发现索引**：后台安装面板新增「官方插件」分区，一键安装索引收录的插件（默认指向 muke-plugins 仓库的 plugins/index.json，可用站点设置 `plugin_index_url` 覆盖，管理员专属）。
+
+- **插件 SDK（Python/Node）**：`sdk/python`（`muke-plugin`，pip 从仓库子目录安装）与 `sdk/node`——`serve()` 接管协议循环、`host_call()` 封装宿主调用与工具回调，零第三方依赖；配套 `examples/sdk-demo` 全链路演示（vendor 分发方式免安装）。
+
 （2026-12-08）
 
 - **宿主能力 `content.summary`**：插件可把生成的摘要写回文章卡（≤200 字，草稿拒绝），文章时间线优先显示摘要——配套示例「文章摘要」插件（订阅文章事件 → 流式摘要 → 写回原文，不另发动态）。
