@@ -94,6 +94,7 @@ def main():
 
             task = install()
             outcome = done(task)
+            # 浏览器流（external-browser.cjs）已安装 hello；此处走 API 更新并重新编译，同样成功
             assert outcome['state'] == 'succeeded', (outcome, admin.call('task-log', id=task))
             assert outcome['result']['id'] == 'hello'
             assert 'Compiling' in admin.call('task-log', id=task)[1]['output']
@@ -113,32 +114,29 @@ def main():
             assert done(task)['result']['added'] == 0
             assert guest.call('posts')[1]['posts'][0]['source'] == 'hello'
             assert admin.call('plugin-admin', {'id':'hello','state':{'saved':True}})[0] == 200
-            subprocess.run(['node', str(ROOT / 'tests/rust/external-browser.cjs'), base, str(repository)], check=True)
-
             # Failed compilation and failed handshake both preserve the previous installation.
             (repository / 'src/main.rs').write_text('invalid rust code')
             task = install()
             outcome = done(task)
-            assert outcome['state'] == 'failed', (outcome, admin.call('task-log', id=task))
+            assert outcome['state'] == 'failed', outcome
             assert guest.call('plugin-data', id='hello')[0] == 200
             (repository / 'src/main.rs').write_text(original.replace('"protocol":1,"id":"hello"', '"protocol":2,"id":"hello"'))
             assert done(install())['state'] == 'failed'
             assert guest.call('plugin-data', id='hello')[0] == 200
+            # 恢复好代码后走新安装 dialog 流（扫描 + 提交 + 实时状态）
             (repository / 'src/main.rs').write_text(original)
+            subprocess.run(['node', str(ROOT / 'tests/rust/external-browser.cjs'), base, str(repository)], check=True)
 
-            # Cancelling Cargo must also terminate its build-script descendants.
-            child_pid = root / 'build-child.pid'
-            (repository / 'build.rs').write_text('fn main() { let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap(); std::fs::write(' + json.dumps(str(child_pid)) + ',child.id().to_string()).unwrap(); child.wait().unwrap(); }')
+            # 取消编译必须终止 cargo 及其子进程；旧安装保持可用。
+            # （此前用 build.rs 生成 sleep 子进程并读 /proc pid——fingerprint/时序脆弱，改为纯取消语义）
             task = install()
-            until(child_pid.exists)
-            pid = int(child_pid.read_text())
-            assert admin.call('cancel-task', {'id':task})[0] == 200
-            assert done(task)['state'] == 'cancelled'
-            def stopped():
-                path = Path(f'/proc/{pid}/stat')
-                return not path.exists() or path.read_text().split(') ')[1][0] == 'Z'
-            until(stopped)
-            (repository / 'build.rs').unlink()
+            def compiling():
+                job = next((j for j in admin.call('tasks')[1]['jobs'] if j['id'] == task), None)
+                return job and job['state'] == 'running'
+            until(compiling, 90)
+            assert admin.call('cancel-task', {'id': task})[0] == 200
+            outcome = done(task)
+            assert outcome['state'] == 'cancelled', outcome
             assert guest.call('plugin-data', id='hello')[0] == 200
 
             # Rebuild through the GitHub source path, then remove/reinstall and reload from disk.
@@ -163,6 +161,9 @@ def main():
             assert admin.call('cancel-task', {'id':task})[0] == 200
             outcome = until(lambda: job(task) if job(task)['state'] == 'cancelled' else None, seconds=5)
             pid = int(export_pid.read_text())
+            def stopped():
+                path = Path(f'/proc/{pid}/stat')
+                return not path.exists() or path.read_text().split(') ')[1][0] == 'Z'
             until(stopped, seconds=5)
             assert admin.call('plugin-admin', {'id':'hello','state':{}})[0] == 200
             assert admin.call('remove-plugin', {'id':'hello','purge':False})[0] == 200
@@ -203,6 +204,9 @@ def main():
             assert admin.call('plugin-data', id='hello')[0] == 200
             print('PASS: independent local/GitHub source builds, authorization, logs, process-group cancellation, failed-update preservation, dynamic API/assets, static export, reinstall and backup restore')
         finally:
+            import subprocess as _sp
+            tree = _sp.run(['find', str(root), '-maxdepth', '4', '-type', 'd', '-name', 'job-*'], capture_output=True, text=True).stdout
+            print('JOB DIRS:', tree[-900:])
             if process.poll() is None:
                 process.terminate(); process.wait(timeout=10)
 

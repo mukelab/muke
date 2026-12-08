@@ -514,3 +514,54 @@ img.comment-avatar{object-fit:cover}
  .records-dialog { padding:16px; }
  .records-dialog footer { bottom:-16px; }
 }
+/* 插件中心：卡片、菜单、市场与移除选项 */
+.plugin-card .plugin-icon{width:42px;height:42px;font-size:18px}
+.plugin-head{display:flex;gap:12px;align-items:flex-start}
+.plugin-title{min-width:0;flex:1}
+.plugin-title h2{margin:0;font-size:17px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.plugin-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px}
+.plugin-badge{display:inline-flex;align-items:center;font-size:11px;font-weight:600;color:var(--blue);background:var(--blue-soft);border-radius:var(--r-chip);padding:1px 8px;letter-spacing:.2px}
+.plugin-badge-soft{color:var(--muted);background:var(--line)}
+.plugin-desc{margin:10px 0 0;line-height:1.6}
+.plugin-controls{display:flex;align-items:center;gap:10px;flex-shrink:0}
+.switch-line{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);cursor:pointer}
+.plugin-actions{display:flex;align-items:center;gap:4px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.plugin-actions .text-link{padding:6px 10px;border-radius:999px}
+.plugin-actions .text-link:hover{background:var(--blue-soft)}
+.plugin-menu{margin-left:auto;position:relative}
+.plugin-menu summary{list-style:none;display:inline-flex}
+.plugin-menu summary::-webkit-details-marker{display:none}
+.plugin-menu[open] summary{background:var(--blue-soft);color:var(--blue)}
+.plugin-menu-items{position:absolute;right:0;top:calc(100% + 6px);z-index:5;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 40px #08152526;padding:6px;min-width:150px;display:flex;flex-direction:column}
+.plugin-menu-items a,.plugin-menu-items button{display:flex;align-items:center;padding:9px 12px;font-size:13px;color:#0f1419;border-radius:9px;text-align:left;width:100%}
+.plugin-menu-items a:hover,.plugin-menu-items button:hover{background:var(--hover)}
+.plugin-menu-items .menu-danger{color:#de4f58}
+.plugin-menu-items .menu-danger:hover{background:#f7e0e2}
+.plugin-toolbar-row{display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap}
+.plugin-toolbar-row input[type=search]{flex:1;min-width:160px;padding:9px 14px;border:1px solid var(--field);border-radius:999px;font-size:13px;background:#fff}
+.plugin-toolbar-row .primary{padding:8px 16px;font-size:13px}
+.install-tabs{display:flex;gap:4px;margin:18px 0 14px;border-bottom:1px solid var(--line)}
+.install-tab{flex:1;padding:10px 4px;font-size:14px;font-weight:600;color:var(--muted);border-radius:8px 8px 0 0;position:relative}
+.install-tab:hover{background:var(--hover)}
+.install-tab.selected{color:#0f1419;font-weight:700}
+.install-tab.selected:after{content:"";position:absolute;bottom:-1px;left:20%;right:20%;height:3px;border-radius:3px;background:var(--blue)}
+#plugin-install-dialog{width:560px}
+#plugin-install-dialog form label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:12px 0}
+#plugin-install-dialog form input,#plugin-install-dialog form select{display:block;width:100%;padding:10px 12px;border:1px solid var(--field);border-radius:var(--r-field);font-size:14px;margin-top:6px}
+#plugin-install-dialog form select{appearance:auto}
+.plugin-index-list{display:flex;flex-direction:column;gap:10px;margin-top:6px}
+.market-item{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);border-radius:14px}
+.market-item .market-icon{width:40px;height:40px;font-size:17px}
+.market-item .market-info{flex:1;min-width:0}
+.market-item .market-info p{margin:2px 0 0;line-height:1.5}
+.market-item .secondary{padding:7px 16px;font-size:13px;flex-shrink:0}
+.market-badge{font-size:12px;color:var(--muted);background:var(--line);border-radius:var(--r-chip);padding:3px 10px;flex-shrink:0}
+.remove-choices{display:flex;flex-direction:column;gap:10px;margin:18px 0}
+.remove-choice{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--field);border-radius:14px;padding:13px 14px;cursor:pointer}
+.remove-choice:hover{background:var(--hover)}
+.remove-choice:has(input:checked){border-color:var(--blue);background:var(--blue-soft)}
+.remove-choice input{margin-top:3px;accent-color:var(--blue)}
+.remove-choice div{display:flex;flex-direction:column;gap:2px}
+.remove-choice span{font-size:12px;color:var(--muted);line-height:1.5}
+.remove-choice-danger:has(input:checked){border-color:#de4f58;background:#fdf0f1}
+.remove-choice-danger input{accent-color:#de4f58}

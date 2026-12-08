@@ -122,7 +122,8 @@ document.querySelector('#confirm-plugin-remove').onclick=async()=>{
  const id=store.pendingPluginRemove;
  if(!id)return;
  try{
-  await api('remove-plugin',{id,purge:document.querySelector('#plugin-remove-purge').checked});
+  const mode=document.querySelector('#plugin-remove-dialog input[name="plugin-remove-mode"]:checked');
+ await api('remove-plugin',{id,purge:mode?mode.value==='purge':false});
   store.pendingPluginRemove=null;
   document.querySelector('#plugin-remove-dialog').close();
   await loadPlugins();

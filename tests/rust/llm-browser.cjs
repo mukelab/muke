@@ -17,12 +17,15 @@ const {openPage} = require('../cdp.cjs');
   await page.evalJs('document.querySelector("[data-model-test]").click()');
   await until('document.querySelector("#toast").textContent.includes("连通正常")');
   await page.evalJs('document.querySelector("[data-admin-tab=plugins]").click()');
-  await until('!!document.querySelector("#plugin-install-toggle")');
-  await page.evalJs('document.querySelector("#plugin-install-toggle").click()');
-  await until('document.querySelector("#plugin-build-environment").textContent.includes("已就绪")');
-  await page.evalJs(`const f=document.querySelector('#plugin-install-form');f.elements.source_kind.value='local';f.elements.source_kind.dispatchEvent(new Event('change'));f.elements.source.value=${JSON.stringify(process.argv[3])};document.querySelector('#plugin-scan').click()`);
-  await until('document.querySelector("#plugin-scan-status").textContent.includes("找到 2 个插件")');
-  await page.evalJs('document.querySelector("#plugin-install-form [name=path]").value="plugins/hello";document.querySelector("#plugin-install-form").requestSubmit()');
+  // 新安装入口：添加插件 dialog → 本地仓库 tab → 扫描多插件仓库 → 选子目录安装
+  await until('!!document.querySelector("#plugin-add")');
+  await page.evalJs('document.querySelector("#plugin-add").click()');
+  await until('!!document.querySelector("#plugin-install-dialog[open]")');
+  await page.evalJs('[...document.querySelectorAll(".install-tab")].find(t=>t.dataset.installTab==="local").click()');
+  await until('!!document.querySelector("#plugin-install-form-local input[name=source]")');
+  await page.evalJs(`const f=document.querySelector('#plugin-install-form-local');f.elements.source.value=${JSON.stringify(process.argv[3])};f.querySelector('[data-scan]').click()`);
+  await until('document.querySelector("#plugin-install-form-local [data-scan-status]").textContent.includes("找到 2 个插件")', 1200);
+  await page.evalJs('document.querySelector("#plugin-install-form-local [name=path]").value="plugins/hello";document.querySelector("#plugin-install-form-local").requestSubmit()');
   // 安装留在本页：等实时状态显示编译完成并自动刷新列表（插件卡片出现）
   await until('!!document.querySelector(".plugin-card")',600);
   assert.deepEqual(page.errors,[]);
