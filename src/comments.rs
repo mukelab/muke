@@ -124,9 +124,9 @@ pub async fn submit(
     let _guard = app.content_lock.write().await;
     let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
     let exists: bool = sqlx::query_scalar(if input.kind == "post" {
-        "SELECT EXISTS(SELECT 1 FROM posts WHERE id=?)"
+        "SELECT EXISTS(SELECT 1 FROM posts WHERE id=? AND deleted_at IS NULL)"
     } else {
-        "SELECT EXISTS(SELECT 1 FROM articles WHERE id=? AND draft=0)"
+        "SELECT EXISTS(SELECT 1 FROM articles WHERE id=? AND deleted_at IS NULL AND draft=0)"
     })
     .bind(input.target)
     .fetch_one(&mut *tx)
@@ -373,10 +373,11 @@ pub async fn like(
     auth::rate_limit(&app.db, "like", &auth::digest(&peer.to_string()), 30, 60).await?;
     let _guard = app.content_lock.write().await;
     let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM posts WHERE id=?)")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM posts WHERE id=? AND deleted_at IS NULL)")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
     if !exists {
         return Err(Error::not_found("动态不存在"));
     }
@@ -751,7 +752,7 @@ pub async fn sync(app: &App, ctx: &crate::tasks::Context) -> anyhow::Result<Valu
         anyhow::bail!("请先配置支持同步的第三方评论服务");
     }
     let terms: Vec<String> = sqlx::query_scalar(
-        "SELECT 'post:'||id FROM posts UNION ALL SELECT 'article:'||id FROM articles WHERE draft=0",
+        "SELECT 'post:'||id FROM posts WHERE deleted_at IS NULL UNION ALL SELECT 'article:'||id FROM articles WHERE deleted_at IS NULL AND draft=0",
     )
     .fetch_all(&app.db)
     .await?;

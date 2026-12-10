@@ -35,13 +35,13 @@ pub async fn capture<'a>(app: &'a App, stop: &CancellationToken) -> Result<Snaps
         _ = stop.cancelled() => bail!("任务已取消"),
         snapshots = plugins::export_snapshots(app) => snapshots?,
     };
-    let posts = sqlx::query("SELECT p.id,p.content,p.created_at,p.updated_at,p.images,p.meta,p.source,p.source_key,p.link,p.pinned,(SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id) AS like_count,(SELECT COUNT(*) FROM comments c WHERE c.kind='post' AND c.target_id=p.id AND c.status='approved') AS comment_count FROM posts p ORDER BY pinned DESC,created_at DESC,id DESC")
+    let posts = sqlx::query("SELECT p.id,p.content,p.created_at,p.updated_at,p.images,p.meta,p.source,p.source_key,p.link,p.pinned,(SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id) AS like_count,(SELECT COUNT(*) FROM comments c WHERE c.kind='post' AND c.target_id=p.id AND c.status='approved') AS comment_count FROM posts p WHERE p.deleted_at IS NULL ORDER BY pinned DESC,created_at DESC,id DESC")
         .fetch_all(&app.db).await?.into_iter().map(row_json).collect();
-    let articles = sqlx::query("SELECT a.id,a.title,a.content,a.format,a.images,a.tags,a.created_at,a.updated_at,(SELECT COUNT(*) FROM comments c WHERE c.kind='article' AND c.target_id=a.id AND c.status='approved') AS comment_count FROM articles a WHERE draft=0 ORDER BY created_at DESC,id DESC")
+    let articles = sqlx::query("SELECT a.id,a.title,a.content,a.format,a.images,a.tags,a.created_at,a.updated_at,(SELECT COUNT(*) FROM comments c WHERE c.kind='article' AND c.target_id=a.id AND c.status='approved') AS comment_count FROM articles a WHERE a.deleted_at IS NULL AND a.draft=0 ORDER BY created_at DESC,id DESC")
         .fetch_all(&app.db).await?.into_iter().map(row_json).collect();
     let mut comments = BTreeMap::<String, Vec<Value>>::new();
     if settings.get("comment_provider") != "off" {
-        let rows = sqlx::query("SELECT c.id,c.kind,c.target_id,c.author,c.email,c.site,c.content,c.created_at,c.reply_to,(SELECT author FROM comments p WHERE p.id=c.reply_to AND p.kind=c.kind AND p.target_id=c.target_id AND p.status='approved') AS reply_name FROM comments c WHERE c.status='approved' AND ((c.kind='article' AND EXISTS(SELECT 1 FROM articles a WHERE a.id=c.target_id AND a.draft=0)) OR (c.kind='post' AND ?<>'article' AND EXISTS(SELECT 1 FROM posts p WHERE p.id=c.target_id))) ORDER BY c.id")
+        let rows = sqlx::query("SELECT c.id,c.kind,c.target_id,c.author,c.email,c.site,c.content,c.created_at,c.reply_to,(SELECT author FROM comments p WHERE p.id=c.reply_to AND p.kind=c.kind AND p.target_id=c.target_id AND p.status='approved') AS reply_name FROM comments c WHERE c.status='approved' AND ((c.kind='article' AND EXISTS(SELECT 1 FROM articles a WHERE a.id=c.target_id AND a.deleted_at IS NULL AND a.draft=0)) OR (c.kind='post' AND ?<>'article' AND EXISTS(SELECT 1 FROM posts p WHERE p.id=c.target_id AND p.deleted_at IS NULL))) ORDER BY c.id")
             .bind(settings.get("comment_scope")).fetch_all(&app.db).await?;
         for row in rows {
             let mut comment = comments::public_comment(row);

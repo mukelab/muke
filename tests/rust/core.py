@@ -116,7 +116,23 @@ def main():
             assert admin.call('restore-article-revision',{'id':aid,'revision':revisions[0]['id']})[0]==200
             assert guest.call('articles',id=aid)[0]==404
             assert len(admin.call('article-revisions',id=aid)[1]['revisions'])==2
+            # 删除=进回收站（软删）：游客不可见、图片与修订保留、恢复无损
             assert admin.call('delete-article',{'id':aid})[0]==200
+            assert guest.call('articles',id=aid)[0]==404
+            assert (data/'uploads'/image_name).exists()
+            assert len(admin.call('article-revisions',id=aid)[1]['revisions'])==2
+            trash=admin.call('recycle-bin')[1]
+            assert any(a['id']==aid for a in trash['articles']),trash
+            assert admin.call('restore-content',{'kind':'article','id':aid})[0]==200
+            # 该文章此前经 restore-revision 回滚为草稿：恢复后管理员可见，转正后游客可见
+            assert admin.call('articles',id=aid)[0]==200
+            body.update(draft=0)
+            assert admin.call('save-article',body)[0]==200
+            assert guest.call('articles',id=aid)[0]==200
+            assert (data/'uploads'/image_name).exists()
+            assert admin.call('delete-article',{'id':aid})[0]==200
+            # 永久删除：图片与修订一并清理
+            assert admin.call('purge-content',{'kind':'article','id':aid})[0]==200
             assert not (data/'uploads'/image_name).exists()
             assert admin.call('article-revisions',id=aid)[0]==404
             assert admin.upload('save-post','images[]',ROOT/'tests/fixtures/rss/pixel.png',{'content':'photo'})['ok']
@@ -124,6 +140,9 @@ def main():
             assert image_post['images']
             filename=image_post['images'][0]['ref'][3:]
             assert admin.call('delete-post',{'id':image_post['id']})[0]==200
+            # 软删：图片保留在回收站窗口内
+            assert (data/'uploads'/filename).exists()
+            assert admin.call('purge-content',{'kind':'post','id':image_post['id']})[0]==200
             assert not (data/'uploads'/filename).exists()
             before=admin.state()['options']['site_tagline']
             assert admin.call('save-settings',{'site_tagline':'must roll back','post_max_chars':0})[0]==422
@@ -171,6 +190,9 @@ def main():
             assert status==200,article
             article=next(a for a in admin.call('articles')[1]['articles'] if a['title']=='Thumbnail cleanup')
             assert admin.call('delete-article',{'id':article['id']})[0]==200
+            # 软删：图片与缩略图缓存保留至永久删除
+            assert directory.exists() and (data/'uploads'/name).exists()
+            assert admin.call('purge-content',{'kind':'article','id':article['id']})[0]==200
             assert not directory.exists() and not (data/'uploads'/name).exists()
             # AVIF remains visible in post descriptors and uses the same thumbnail pipeline.
             avif=root/'photo.avif'
@@ -183,6 +205,8 @@ def main():
             response=guest.http.open(base+descriptor['thumb']);assert response.headers['Content-Type']=='image/webp' and response.read()[:4]==b'RIFF'
             avif_name=descriptor['ref'][3:]
             assert admin.call('delete-post',{'id':avif_post['id']})[0]==200
+            assert (data/'uploads'/avif_name).exists() and (data/'thumbs'/avif_name).exists()
+            assert admin.call('purge-content',{'kind':'post','id':avif_post['id']})[0]==200
             assert not (data/'uploads'/avif_name).exists() and not (data/'thumbs'/avif_name).exists()
             # Cached Gravatar responses work through the public endpoint without contacting upstream.
             gravatar_hash='1234567890abcdef1234567890abcdef'

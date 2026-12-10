@@ -42,6 +42,7 @@ pub enum Task {
         source: String,
     },
     CommentSync {},
+    RecyclePrune {},
     Export {},
     Deploy {},
     Backup {},
@@ -54,6 +55,7 @@ impl Task {
             Self::PluginInstall { .. } => "plugin_install",
             Self::PluginDiscover { .. } => "plugin_discover",
             Self::CommentSync {} => "comment_sync",
+            Self::RecyclePrune {} => "recycle_prune",
             Self::Export { .. } => "export",
             Self::Deploy { .. } => "deploy",
             Self::Backup { .. } => "backup",
@@ -65,6 +67,7 @@ impl Task {
             Self::PluginSync { plugin, .. } => format!("plugin:{plugin}"),
             Self::PluginInstall { .. } | Self::PluginDiscover { .. } => "plugin_install".into(),
             Self::CommentSync {} => "comments".into(),
+            Self::RecyclePrune {} => "recycle".into(),
             // 导出与部署共写同一产物目录，必须串行
             Self::Export { .. } | Self::Deploy { .. } => "export".into(),
             Self::Backup { .. } => "backup".into(),
@@ -239,6 +242,11 @@ async fn schedule(app: &App) -> Result<()> {
             interval: settings.number("backup_interval_hours").max(1) * 3600,
         });
     }
+    schedules.push(Schedule {
+        key: "recycle-prune".into(),
+        task: Task::RecyclePrune {},
+        interval: 6 * 3600,
+    });
     let keys: Vec<_> = schedules.iter().map(|s| &s.key).collect();
     let now = chrono::Utc::now().timestamp();
     let mut tx = app.tasks.begin_with("BEGIN IMMEDIATE").await?;
@@ -356,6 +364,7 @@ async fn execute(
             Task::PluginInstall{source_kind,source,path}=>crate::plugins::install::run(app,&ctx,&source_kind,&source,&path).await,
             Task::PluginDiscover{source_kind,source}=>crate::plugins::install::discover(&ctx,&source_kind,&source).await,
             Task::CommentSync{}=>crate::comments::sync(app,&ctx).await,
+            Task::RecyclePrune{}=>crate::content::prune_recycle_bin(app,&ctx).await.map(|_| serde_json::json!({"pruned":true})),
             Task::Export{}=>crate::export::site::export(app,&app.config.frontend,&app.config.export_dir,&ctx).await,
             Task::Deploy{}=>crate::deploy::run(app,&ctx).await,
             Task::Backup{}=>crate::backup::run(app,&ctx).await,

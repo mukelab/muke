@@ -33,7 +33,7 @@ pub async fn posts_filtered(
     let hidden = json!(hidden).to_string();
     let (source, prefix) = source.unwrap_or(("", None));
     let prefix = prefix.unwrap_or_default();
-    let filter = "(? IS NULL OR id=?) AND content LIKE ? AND source NOT IN (SELECT value FROM json_each(?)) AND (?='' OR source=?) AND (?='' OR source_key LIKE ?)";
+    let filter = "(? IS NULL OR id=?) AND deleted_at IS NULL AND content LIKE ? AND source NOT IN (SELECT value FROM json_each(?)) AND (?='' OR source=?) AND (?='' OR source_key LIKE ?)";
     let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM posts WHERE {filter}"))
         .bind(id)
         .bind(id)

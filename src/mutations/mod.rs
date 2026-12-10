@@ -219,6 +219,12 @@ pub async fn post(
         }
         "save-post" => save_post(&app, &input).await?,
         "delete-post" => content::delete_post(&app, input.id("id")?).await?,
+        "restore-content" => {
+            content::restore_content(&app, input.string("kind")?, input.id("id")?).await?
+        }
+        "purge-content" => {
+            content::purge_content(&app, input.string("kind")?, input.id("id")?).await?
+        }
         "pin-post" => content::pin_post(&app, input.id("id")?, input.id("pinned")?).await?,
         "upload-image" => {
             let _guard = app.content_lock.write().await;

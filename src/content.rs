@@ -173,26 +173,16 @@ pub async fn revisions(app: &App, id: i64, revision: Option<i64>, cursor: i64) -
     Ok(json!({"revisions":rows,"next_cursor":next}))
 }
 pub async fn delete_article(app: &App, id: i64) -> Result<Value> {
+    // 软删除：进回收站，修订与评论保留
     let _guard = app.content_lock.write().await;
-    let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
-    let images:Vec<String>=sqlx::query_scalar("SELECT images FROM articles WHERE id=? UNION ALL SELECT images FROM article_revisions WHERE article_id=?").bind(id).bind(id).fetch_all(&mut *tx).await?;
-    sqlx::query("DELETE FROM article_revisions WHERE article_id=?")
+    let outcome = sqlx::query("UPDATE articles SET deleted_at=? WHERE id=? AND deleted_at IS NULL")
+        .bind(app.config.now())
         .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM articles WHERE id=?")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM comments WHERE kind='article' AND target_id=?")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    for encoded in images {
-        for name in serde_json::from_str::<Vec<String>>(&encoded).unwrap_or_default() {
-            crate::media::delete_unused(app, &format!("up:{name}")).await?;
-        }
+        .execute(&app.db)
+        .await?
+        .rows_affected();
+    if outcome == 0 {
+        return Err(Error::not_found("文章不存在"));
     }
     Ok(json!({"ok":true}))
 }
@@ -274,8 +264,34 @@ pub async fn save_post(app: &App, mut input: SavePost, uploaded: Vec<String>) ->
     Ok(json!({"ok":true}))
 }
 pub async fn delete_post(app: &App, id: i64) -> Result<Value> {
-    delete_post_from(app, id, None).await
+    soft_delete_post_from(app, id, None).await
 }
+/// 软删除：进回收站（deleted_at），评论/点赞/图片引用原样保留，恢复零成本。
+pub async fn soft_delete_post_from(app: &App, id: i64, source: Option<&str>) -> Result<Value> {
+    let _guard = app.content_lock.write().await;
+    let outcome = match source {
+        Some(expected) => sqlx::query(
+            "UPDATE posts SET deleted_at=? WHERE id=? AND deleted_at IS NULL AND source=?",
+        )
+        .bind(app.config.now())
+        .bind(id)
+        .bind(expected)
+        .execute(&app.db)
+        .await?
+        .rows_affected(),
+        None => sqlx::query("UPDATE posts SET deleted_at=? WHERE id=? AND deleted_at IS NULL")
+            .bind(app.config.now())
+            .bind(id)
+            .execute(&app.db)
+            .await?
+            .rows_affected(),
+    };
+    if outcome == 0 {
+        return Err(Error::not_found("动态不存在"));
+    }
+    Ok(json!({"ok":true}))
+}
+/// 永久删除（回收站清理）：墓碑、评论、点赞与图片一并清理。
 pub async fn delete_post_from(app: &App, id: i64, source: Option<&str>) -> Result<Value> {
     let _guard = app.content_lock.write().await;
     let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
@@ -333,6 +349,154 @@ pub async fn pin_post(app: &App, id: i64, pinned: i64) -> Result<Value> {
         .await?;
     if result.rows_affected() == 0 {
         return Err(Error::not_found("动态不存在"));
+    }
+    Ok(json!({"ok":true}))
+}
+
+/// 恢复回收站条目（清除 deleted_at，评论/修订/图片引用原样回归）。
+pub async fn restore_content(app: &App, kind: &str, id: i64) -> Result<Value> {
+    let table = match kind {
+        "post" => "posts",
+        "article" => "articles",
+        _ => return Err(Error::invalid("类型无效")),
+    };
+    let _guard = app.content_lock.write().await;
+    let outcome = sqlx::query(&format!(
+        "UPDATE {table} SET deleted_at=NULL WHERE id=? AND deleted_at IS NOT NULL"
+    ))
+    .bind(id)
+    .execute(&app.db)
+    .await?
+    .rows_affected();
+    if outcome == 0 {
+        return Err(Error::not_found("回收站中没有这条内容"));
+    }
+    Ok(json!({"ok":true}))
+}
+
+/// 永久删除（回收站清理）：执行既有硬删链（墓碑/评论/点赞/图片/修订清理）。
+pub async fn purge_content(app: &App, kind: &str, id: i64) -> Result<Value> {
+    match kind {
+        "post" => delete_post_from(app, id, None).await,
+        "article" => hard_delete_article(app, id).await,
+        _ => Err(Error::invalid("类型无效")),
+    }
+}
+
+/// 回收站列表：两个资源的软删条目，按删除时间倒序。
+pub async fn recycle_bin(app: &App) -> Result<Value> {
+    let posts: Vec<(i64, String, String)> = sqlx::query_as(
+        "SELECT id,content,deleted_at FROM posts WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    let articles: Vec<(i64, String, String)> = sqlx::query_as(
+        "SELECT id,title,deleted_at FROM articles WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    Ok(json!({
+        "posts": posts.into_iter().map(|(id, content, deleted_at)| json!({
+            "id": id, "title": content.chars().take(80).collect::<String>(), "deleted_at": deleted_at,
+        })).collect::<Vec<_>>(),
+        "articles": articles.into_iter().map(|(id, title, deleted_at)| json!({
+            "id": id, "title": title, "deleted_at": deleted_at,
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+/// 回收站保留期（天）；过期条目由定时任务永久删除。
+pub const RECYCLE_RETENTION_DAYS: i64 = 30;
+
+/// 回收站自动清理：硬删超过保留期的条目（30 天）。
+/// 插件来源条目按插件分组处理——posts_purged 钩子是插件全量语义，
+/// 分组清空后再逐条硬删，缩略图等插件私有资源随组回收。
+pub async fn prune_recycle_bin(app: &App, ctx: &crate::tasks::Context) -> anyhow::Result<()> {
+    let expired_posts: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id,COALESCE(source,'') FROM posts WHERE deleted_at IS NOT NULL AND deleted_at < datetime('now','-30 days') ORDER BY id",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    let expired_articles: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM articles WHERE deleted_at IS NOT NULL AND deleted_at < datetime('now','-30 days')",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    let total = expired_posts.len() + expired_articles.len();
+    if total == 0 {
+        return Ok(());
+    }
+    ctx.progress("清理回收站过期内容", 0, Some(total as i64))
+        .await?;
+    let mut done = 0i64;
+
+    // 插件来源条目按 source 分组：组内先调插件 posts_purged 钩子回收私有资源，再逐条硬删
+    let mut by_source: std::collections::BTreeMap<String, Vec<i64>> = Default::default();
+    let mut orphans: Vec<i64> = Vec::new();
+    for (id, source) in expired_posts {
+        if source.is_empty() {
+            orphans.push(id);
+        } else {
+            by_source.entry(source).or_default().push(id);
+        }
+    }
+    for (source, ids) in &by_source {
+        ctx.check()?;
+        if let Ok(plugin) = app.plugins.get(source) {
+            let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
+            let refs = plugin.posts_purged(&mut tx).await.unwrap_or_default();
+            tx.commit().await?;
+            for reference in refs {
+                crate::media::delete_unused(app, &reference).await?;
+            }
+        }
+        for &id in ids {
+            ctx.check()?;
+            let _ = delete_post_from(app, id, None).await;
+            done += 1;
+            ctx.progress("清理回收站过期内容", done, Some(total as i64))
+                .await?;
+        }
+    }
+    for id in orphans {
+        ctx.check()?;
+        let _ = delete_post_from(app, id, None).await;
+        done += 1;
+        ctx.progress("清理回收站过期内容", done, Some(total as i64))
+            .await?;
+    }
+    for id in expired_articles {
+        ctx.check()?;
+        let _ = hard_delete_article(app, id).await;
+        done += 1;
+        ctx.progress("清理回收站过期内容", done, Some(total as i64))
+            .await?;
+    }
+    Ok(())
+}
+
+/// 硬删文章：修订、评论与图片一并清理（仅供回收站永久删除与自动清理使用）。
+async fn hard_delete_article(app: &App, id: i64) -> Result<Value> {
+    let _guard = app.content_lock.write().await;
+    let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
+    let images:Vec<String>=sqlx::query_scalar("SELECT images FROM articles WHERE id=? UNION ALL SELECT images FROM article_revisions WHERE article_id=?").bind(id).bind(id).fetch_all(&mut *tx).await?;
+    sqlx::query("DELETE FROM article_revisions WHERE article_id=?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM articles WHERE id=?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM comments WHERE kind='article' AND target_id=?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    for encoded in images {
+        for name in serde_json::from_str::<Vec<String>>(&encoded).unwrap_or_default() {
+            crate::media::delete_unused(app, &format!("up:{name}")).await?;
+        }
     }
     Ok(json!({"ok":true}))
 }

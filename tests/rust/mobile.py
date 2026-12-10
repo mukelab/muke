@@ -97,7 +97,8 @@ with tempfile.TemporaryDirectory(prefix='muke-mobile-') as temporary:
         assert call('/devices',token=tokens['access_token'])[0]==401
         with sqlite3.connect(data/'blog.sqlite') as db:
             assert not db.execute('SELECT * FROM devices').fetchall()
-            assert db.execute("SELECT count(*) FROM events WHERE operation='delete'").fetchone()[0]>0
+            # 内容删除为软删（触发 update 事件）；devices 不在内容事件资源内
+            assert db.execute("SELECT count(*) FROM events WHERE operation='update'").fetchone()[0]>0
         print('PASS: v1 contract, shared CRUD, device auth, rotating refresh races, revocation, password change, transactional events and replay')
     finally:
         process.terminate();process.wait(timeout=15)

@@ -152,6 +152,10 @@ pub async fn api(
             }
             index
         }
+        "recycle-bin" => {
+            session.require_admin()?;
+            crate::content::recycle_bin(&app).await?
+        }
         "plugin-environment" => {
             session.require_admin()?;
             crate::plugins::install::environment().await

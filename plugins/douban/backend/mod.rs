@@ -435,12 +435,18 @@ mod tests {
                 .fetch_one(&app.db)
                 .await
                 .unwrap();
+        // 软删进回收站：图片保留、行仍在（source_key 去重使重同步 added=0）
         crate::content::delete_post(&app, id).await.unwrap();
-        assert!(!app.data.join("uploads").join(&refs[0][3..]).exists());
+        assert!(app.data.join("uploads").join(&refs[0][3..]).exists());
         assert_eq!(
             Douban.sync(&app, &ctx, json!({})).await.unwrap()["added"],
             0
         );
+        // 永久删除后图片清理
+        crate::content::purge_content(&app, "post", id)
+            .await
+            .unwrap();
+        assert!(!app.data.join("uploads").join(&refs[0][3..]).exists());
         // A different category is a different source key for the same movie.
         sqlx::query("INSERT INTO settings(key,value) VALUES('plugin:douban:category','wish')")
             .execute(&app.db)

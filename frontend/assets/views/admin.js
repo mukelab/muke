@@ -15,6 +15,7 @@ import { publishHTML, bindPublishAdmin, stopDeployPoll } from './publish-admin.j
 import { optionsFormHTML, bindOptionsAdmin } from './options-admin.js';
 import { settingsHTML, bindSettingsAdmin } from './settings-admin.js';
 import { pluginsAdminHTML, bindPluginsAdmin, pluginCardHTML } from './plugins-admin.js';
+import { bindTrash } from './trash.js';
 
 export function adminSectionHTML() {
  if (store.adminTab === 'models') return modelsHTML();
@@ -54,6 +55,7 @@ export function admin() {
 }
 
 function bindAdminSection() {
+ bindTrash();
  if (store.adminTab === 'models') bindModels();
  if (store.adminTab === 'tasks') bindTasks();
  if (store.adminTab === 'posts') bindPostsAdmin();

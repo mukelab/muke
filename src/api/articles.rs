@@ -12,7 +12,7 @@ pub(crate) async fn articles(
 ) -> Result<Value> {
     if params.contains_key("id") {
         let id = text(params, "id").parse::<i64>().unwrap_or(0);
-        let row = sqlx::query("SELECT a.*, (SELECT COUNT(*) FROM comments c WHERE c.kind='article' AND c.target_id=a.id AND c.status='approved') AS comment_count FROM articles a WHERE a.id=? AND (draft=0 OR ?)").bind(id).bind(admin).fetch_optional(&app.db).await?;
+        let row = sqlx::query("SELECT a.*, (SELECT COUNT(*) FROM comments c WHERE c.kind='article' AND c.target_id=a.id AND c.status='approved') AS comment_count FROM articles a WHERE a.id=? AND deleted_at IS NULL AND (draft=0 OR ?)").bind(id).bind(admin).fetch_optional(&app.db).await?;
         let mut article = row
             .map(row_json)
             .ok_or_else(|| Error::not_found("文章不存在"))?;
@@ -31,7 +31,7 @@ pub(crate) async fn articles(
     let search: String = text(params, "q").trim().chars().take(200).collect();
     let tag: String = text(params, "tag").chars().take(20).collect();
     let pattern = format!("%{search}%");
-    let filter = "draft=? AND (title LIKE ? OR content LIKE ? OR tags LIKE ?) AND (?='' OR instr(',' || tags || ',',?)>0)";
+    let filter = "draft=? AND deleted_at IS NULL AND (title LIKE ? OR content LIKE ? OR tags LIKE ?) AND (?='' OR instr(',' || tags || ',',?)>0)";
     let tag_match = format!(",{tag},");
     let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM articles WHERE {filter}"))
         .bind(draft)
@@ -79,7 +79,7 @@ pub(crate) async fn articles(
     let mut result = json!({"articles":items,"total":total,"next_cursor":next});
     if draft == 0 && text(params, "cursor").is_empty() {
         let rows: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT tags,COUNT(*) FROM articles WHERE draft=0 AND tags<>'' GROUP BY tags",
+            "SELECT tags,COUNT(*) FROM articles WHERE draft=0 AND deleted_at IS NULL AND tags<>'' GROUP BY tags",
         )
         .fetch_all(&app.db)
         .await?;

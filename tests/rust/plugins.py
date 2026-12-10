@@ -148,8 +148,11 @@ def main():
             post=guest.call('plugin-data',id='rss')[1]['data']['posts'][0]
             image_name=post['images'][0]['ref'][3:]
             assert admin.call('delete-post',{'id':post['id']})[0]==200
-            assert not (data/'uploads'/image_name).exists() and not (data/'rss-thumbs'/(image_name+'.webp')).exists()
+            # 软删：图片保留、行存在 → 重同步按 source_key 去重 added=0；永久删除才清图
+            assert (data/'uploads'/image_name).exists() and (data/'rss-thumbs'/(image_name+'.webp')).exists()
             task=admin.call('sync-plugin',{'id':'rss'})[1]['task_id'];assert done(task)['result']['added']==0
+            assert admin.call('purge-content',{'kind':'post','id':post['id']})[0]==200
+            assert not (data/'uploads'/image_name).exists() and not (data/'rss-thumbs'/(image_name+'.webp')).exists()
             # Persistent schedule and independent feed requests, with two compressor jobs active.
             with sqlite3.connect(data/'blog.sqlite') as db:
                 for i in range(4):
@@ -201,7 +204,10 @@ def main():
                     db.execute('UPDATE posts SET meta=? WHERE id=?',(json.dumps(meta),post['id']))
             assert admin.call('delete-post',{'id':posts[0]['id']})[0]==200
             assert avatar.exists() and avatar_thumb.exists()
-            assert admin.call('delete-post',{'id':posts[1]['id']})[0]==200
+            assert admin.call('purge-content',{'kind':'post','id':posts[1]['id']})[0]==200
+            # posts[0] 已软删但仍引用共享头像；其永久删除后引用清零、文件回收
+            assert avatar.exists() and avatar_thumb.exists()
+            assert admin.call('purge-content',{'kind':'post','id':posts[0]['id']})[0]==200
             assert not avatar.exists() and not avatar_thumb.exists()
             assert admin.call('save-plugin',{'id':'rss','enabled':0})[0]==200
             remaining=guest.call('posts')[1]['posts'];assert len(remaining)==2
@@ -287,7 +293,8 @@ def main():
             assert guest.call('posts')[1]['total']==2
             subprocess.run(['node','tests/rust/weibo-browser.cjs',base],cwd=ROOT,check=True)
             assert admin.call('delete-post',{'id':post['id']})[0]==200
-            assert not list((data/'uploads').iterdir())
+            # 软删：图片保留、行存在 → 全量重同步按 source_key 去重 added=0
+            assert list((data/'uploads').iterdir())
             task=admin.call('sync-plugin',{'id':'weibo','all':True})[1]['task_id'];assert done(task)['result']['added']==0
             assert admin.call('purge-plugin-posts',{'id':'weibo'})[0]==200
             with sqlite3.connect(data/'blog.sqlite') as db:
