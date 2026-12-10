@@ -99,7 +99,7 @@ pub(super) async fn import(app: &App, input: Value) -> Result<Value> {
                 .await?;
         }
         for post in input["posts"].as_array().into_iter().flatten() {
-            sqlx::query("INSERT INTO posts(id,content,images,meta,created_at,updated_at,source,source_key,link,pinned) VALUES(?,?,?,?,?,?,?,?,?,?)")
+            sqlx::query("INSERT INTO posts(id,content,images,meta,created_at,updated_at,source,source_key,link,pinned,deleted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
                 .bind(post["id"].as_i64())
                 .bind(post["content"].as_str().unwrap_or_default())
                 .bind(post["images"].as_str().unwrap_or("[]"))
@@ -110,11 +110,12 @@ pub(super) async fn import(app: &App, input: Value) -> Result<Value> {
                 .bind(post["source_key"].as_str().unwrap_or_default())
                 .bind(post["link"].as_str().unwrap_or_default())
                 .bind(if post["pinned"] != 0 && post["pinned"] != Value::Null { 1 } else { 0 })
+                .bind(post["deleted_at"].as_str())
                 .execute(&mut *tx)
                 .await?;
         }
         for article in input["articles"].as_array().into_iter().flatten() {
-            sqlx::query("INSERT INTO articles(id,title,content,format,tags,draft,images,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)")
+            sqlx::query("INSERT INTO articles(id,title,content,format,tags,draft,images,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
                 .bind(article["id"].as_i64())
                 .bind(article["title"].as_str().unwrap_or_default())
                 .bind(article["content"].as_str().unwrap_or_default())
@@ -124,6 +125,7 @@ pub(super) async fn import(app: &App, input: Value) -> Result<Value> {
                 .bind(article["images"].as_str().unwrap_or("[]"))
                 .bind(article["created_at"].as_str().unwrap_or_default())
                 .bind(article["updated_at"].as_str().unwrap_or_default())
+                .bind(article["deleted_at"].as_str())
                 .execute(&mut *tx)
                 .await?;
         }
