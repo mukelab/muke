@@ -10,16 +10,8 @@ import time
 import urllib.error
 from core import Client
 from contract import ROOT, free_port, wait_ready
+from harness import until
 
-
-def until(check, seconds=90):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        result = check()
-        if result:
-            return result
-        time.sleep(.1)
-    raise AssertionError('condition timed out')
 
 
 def main():

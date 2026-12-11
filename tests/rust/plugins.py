@@ -14,15 +14,8 @@ import urllib.request
 from urllib.parse import urlsplit
 from core import Client
 from contract import ROOT, free_port, wait_ready
+from harness import until
 
-
-def until(check, seconds=45):
-    deadline=time.monotonic()+seconds
-    while time.monotonic()<deadline:
-        value=check()
-        if value:return value
-        time.sleep(.05)
-    raise AssertionError('condition timed out')
 
 
 def main():

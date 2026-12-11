@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 from core import Client
 from contract import ROOT, free_port, wait_ready
+from harness import until
 from plugins import until
 
 
